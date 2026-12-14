@@ -1,5 +1,79 @@
 import { createClient } from '@supabase/supabase-js';
 
+const PASSWORD_RECOVERY_FLAG_KEY = 'playgolf.password_recovery_pending';
+const EMAIL_CONFIRMED_FLAG_KEY = 'playgolf.email_confirmed_callback';
+
+function detectRecoveryInCurrentUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const hash = window.location.hash || '';
+  const search = window.location.search || '';
+  const pathname = window.location.pathname || '';
+  return (
+    hash.includes('type=recovery') ||
+    search.includes('type=recovery') ||
+    search.includes('mode=recovery') ||
+    pathname === '/reset-password'
+  );
+}
+
+function detectEmailConfirmInCurrentUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const hash = window.location.hash || '';
+  const search = window.location.search || '';
+  return (
+    hash.includes('type=signup') ||
+    hash.includes('type=email') ||
+    search.includes('type=signup') ||
+    search.includes('type=email')
+  );
+}
+
+// Capture password-recovery or email-confirmation redirect BEFORE createClient parses and strips window.location.hash
+if (detectRecoveryInCurrentUrl()) {
+  try {
+    sessionStorage.setItem(PASSWORD_RECOVERY_FLAG_KEY, '1');
+  } catch {
+    /* ignore storage errors */
+  }
+} else if (detectEmailConfirmInCurrentUrl()) {
+  try {
+    sessionStorage.setItem(EMAIL_CONFIRMED_FLAG_KEY, '1');
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+export function consumeEmailConfirmedCallback(): boolean {
+  try {
+    if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(EMAIL_CONFIRMED_FLAG_KEY) === '1') {
+      sessionStorage.removeItem(EMAIL_CONFIRMED_FLAG_KEY);
+      return true;
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
+export function isPasswordRecoveryPending(): boolean {
+  if (detectRecoveryInCurrentUrl()) return true;
+  try {
+    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(PASSWORD_RECOVERY_FLAG_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function clearPasswordRecoveryPending(): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(PASSWORD_RECOVERY_FLAG_KEY);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 const getEnv = (key: string, legacyKey: string) => {
   if (import.meta.env && import.meta.env[key]) return import.meta.env[key];
   if (typeof globalThis !== 'undefined' && (globalThis as any).process?.env?.[legacyKey]) {
@@ -45,4 +119,18 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
       }
     },
   },
+});
+
+// Listen globally at module initialization so PASSWORD_RECOVERY is never missed before <Login /> mounts
+supabase.auth.onAuthStateChange((event) => {
+  if (event === 'PASSWORD_RECOVERY') {
+    try {
+      sessionStorage.setItem(PASSWORD_RECOVERY_FLAG_KEY, '1');
+    } catch {
+      /* ignore */
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('playgolf-password-recovery'));
+    }
+  }
 });

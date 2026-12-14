@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth';
+import { isPasswordRecoveryPending } from './supabase';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
 import { SplashScreen } from './components/SplashScreen';
@@ -68,6 +69,16 @@ function AppRoutes() {
   const { user } = useAuth();
   const location = useLocation();
   const [splashFinished, setSplashFinished] = useState(false);
+  const [recoveryTick, setRecoveryTick] = useState(0);
+
+  React.useEffect(() => {
+    const onRecovery = () => setRecoveryTick((t) => t + 1);
+    window.addEventListener('playgolf-password-recovery', onRecovery);
+    return () => window.removeEventListener('playgolf-password-recovery', onRecovery);
+  }, []);
+
+  void recoveryTick;
+  const recoveryActive = isPasswordRecoveryPending();
 
   const isOnAdminRoute = user?.role === 'admin' && location.pathname.startsWith('/admin');
 
@@ -96,9 +107,14 @@ function AppRoutes() {
 
       <Header />
 
+      {recoveryActive && location.pathname !== '/login' ? (
+        <Navigate to="/login?mode=recovery" replace />
+      ) : null}
+
       <main style={{ flex: 1, display: 'flex', flexDirection: 'column', width: '100%' }}>
         <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/reset-password" element={<Navigate to="/login?mode=recovery" replace />} />
 
           {/* Member Protected Routes */}
           <Route

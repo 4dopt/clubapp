@@ -5,6 +5,7 @@ import {
 } from './supabaseService';
 import { validateBookingAntiAbuse, computeQrSignature, verifyQrSignature } from './utils/securityGuard';
 import { sendPushNotification } from './utils/pushNotifications';
+import { sendBookingConfirmationEmail, sendBookingCancelledEmail } from './emailService';
 
 export interface BookingItem {
   id: string;
@@ -377,6 +378,9 @@ export function createBooking(params: {
     action_url: '/booking',
   }).catch(() => {});
 
+  // Dispatch Booking Confirmation Email via Supabase Edge Function (Resend)
+  sendBookingConfirmationEmail(newBk).catch(() => {});
+
   return newBk;
 }
 
@@ -412,6 +416,9 @@ export function updateBookingStatus(
       body: `Welcome to PlayGolf! Your booking (${bk.booking_code}) is checked in at ${bk.bay_assignment}.`,
       action_url: '/dashboard',
     }).catch(() => {});
+  } else if (updatedBooking && status === 'cancelled') {
+    const bk = updatedBooking as BookingItem;
+    sendBookingCancelledEmail(bk).catch(() => {});
   }
 
   return updatedBooking;

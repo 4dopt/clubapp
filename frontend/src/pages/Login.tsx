@@ -25,7 +25,12 @@ import {
 } from 'lucide-react';
 import { adminApi, User as MemberUser } from '../api';
 import { useAuth } from '../auth';
-import { supabase } from '../supabase';
+import {
+  supabase,
+  isPasswordRecoveryPending,
+  clearPasswordRecoveryPending,
+  consumeEmailConfirmedCallback,
+} from '../supabase';
 import {
   supabaseSignIn,
   supabaseSignUp,
@@ -34,13 +39,16 @@ import {
   supabaseResendVerificationEmail,
 } from '../supabaseService';
 import { registerPendingReferral } from '../loyaltyJourneyStore';
+import { sendWelcomeMemberEmail } from '../emailService';
 
 export function Login() {
-  const [showOnboarding, setShowOnboarding] = useState<boolean>(true);
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => !isPasswordRecoveryPending());
   const [slideIndex, setSlideIndex] = useState<number>(0);
   const touchStartX = useRef<number | null>(null);
 
-  const [tab, setTab] = useState<'signin' | 'signup' | 'admin' | 'forgot' | 'recovery'>('signin');
+  const [tab, setTab] = useState<'signin' | 'signup' | 'admin' | 'forgot' | 'recovery'>(() =>
+    isPasswordRecoveryPending() ? 'recovery' : 'signin'
+  );
 
   // Sign In fields
   const [signInEmail, setSignInEmail] = useState('');
@@ -59,12 +67,18 @@ export function Login() {
   // Forgot / Recovery Password fields
   const [resetEmail, setResetEmail] = useState('');
   const [newRecoveryPassword, setNewRecoveryPassword] = useState('');
+  const [confirmRecoveryPassword, setConfirmRecoveryPassword] = useState('');
+  const [showRecoveryPassword, setShowRecoveryPassword] = useState(false);
 
   // Admin PIN field
   const [adminPin, setAdminPin] = useState('');
 
   const [error, setError] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState(() =>
+    isPasswordRecoveryPending()
+      ? 'Enter your new password below to complete your password reset.'
+      : ''
+  );
   const [pendingVerifyEmail, setPendingVerifyEmail] = useState('');
   const [resendingEmail, setResendingEmail] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -74,30 +88,65 @@ export function Login() {
 
   // Detect Supabase PASSWORD_RECOVERY or Email Confirmation callback in URL
   useEffect(() => {
-    const hash = window.location.hash || '';
-    if (hash.includes('type=signup') || hash.includes('type=email')) {
+    const enterRecoveryMode = () => {
       setShowOnboarding(false);
-      setSuccessMsg('Your email address has been verified! Welcome to PlayGolf Club.');
+      setTab('recovery');
+      setError('');
+      setSuccessMsg('Enter your new password below to complete your password reset.');
+    };
+
+    if (isPasswordRecoveryPending()) {
+      enterRecoveryMode();
+    } else {
+      const hash = window.location.hash || '';
+      if (
+        consumeEmailConfirmedCallback() ||
+        hash.includes('type=signup') ||
+        hash.includes('type=email')
+      ) {
+        setShowOnboarding(false);
+        setTab('signin');
+        setSuccessMsg('Your email address has been verified! Welcome to PlayGolf Club.');
+      }
     }
 
+    window.addEventListener('playgolf-password-recovery', enterRecoveryMode);
     const { data } = supabase.auth.onAuthStateChange((event) => {
       if (event === 'PASSWORD_RECOVERY') {
-        setShowOnboarding(false);
-        setTab('recovery');
-        setError('');
-        setSuccessMsg('Enter your new password below to complete your password reset.');
+        enterRecoveryMode();
       }
     });
     return () => {
+      window.removeEventListener('playgolf-password-recovery', enterRecoveryMode);
       data.subscription.unsubscribe();
     };
   }, []);
 
-  // Redirect already authenticated users unless completing signup welcome or password recovery
+  // Redirect already authenticated users unless completing password recovery
   useEffect(() => {
-    if (!authLoading && user && !successMsg && tab !== 'recovery') {
-      if (user.role === 'admin') navigate('/admin', { replace: true });
-      else navigate('/dashboard', { replace: true });
+    if (!authLoading && user && tab !== 'recovery' && !isPasswordRecoveryPending()) {
+      if (!successMsg) {
+        if (user.role === 'admin') navigate('/admin', { replace: true });
+        else navigate('/dashboard', { replace: true });
+      } else if (successMsg.includes('verified')) {
+        const welcomeSentKey = `playgolf.welcome_sent_${user.id}`;
+        if (!localStorage.getItem(welcomeSentKey) && user.email) {
+          localStorage.setItem(welcomeSentKey, '1');
+          sendWelcomeMemberEmail({
+            user_id: user.id,
+            to_email: user.email,
+            member_name: user.name,
+            member_id: user.member_id,
+            tier: user.tier,
+            points: user.points,
+          }).catch(() => {});
+        }
+        const timer = setTimeout(() => {
+          if (user.role === 'admin') navigate('/admin', { replace: true });
+          else navigate('/dashboard', { replace: true });
+        }, 1400);
+        return () => clearTimeout(timer);
+      }
     }
   }, [authLoading, user, successMsg, tab, navigate]);
 
@@ -243,9 +292,15 @@ export function Login() {
       return;
     }
 
+    if (confirmRecoveryPassword && newRecoveryPassword !== confirmRecoveryPassword) {
+      setError('Passwords do not match. Please double-check your new password.');
+      return;
+    }
+
     setLoading(true);
     try {
       await supabaseUpdatePassword(newRecoveryPassword);
+      clearPasswordRecoveryPending();
       setSuccessMsg('Your password has been updated! Redirecting to your dashboard...');
       setTimeout(() => {
         navigate('/dashboard', { replace: true });
@@ -1577,19 +1632,58 @@ export function Login() {
         {/* 4. PASSWORD RECOVERY FORM */}
         {tab === 'recovery' && (
           <form onSubmit={handleUpdateRecoveredPassword}>
-            <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '12px' }}>
+            <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '6px' }}>
               Set New Password
             </h3>
+            <p style={{ fontSize: '0.8rem', color: 'var(--slate-grey)', marginBottom: '14px' }}>
+              Choose a new password for your PlayGolf Member Club account.
+            </p>
             <div className="form-group">
               <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <Lock size={14} /> New Password (Min 6 characters)
               </label>
+              <div style={{ position: 'relative' }}>
+                <input
+                  type={showRecoveryPassword ? 'text' : 'password'}
+                  className="form-input"
+                  placeholder="Enter new password"
+                  value={newRecoveryPassword}
+                  onChange={(e) => setNewRecoveryPassword(e.target.value)}
+                  style={{ paddingRight: '42px' }}
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowRecoveryPassword((v) => !v)}
+                  aria-label={showRecoveryPassword ? 'Hide password' : 'Show password'}
+                  style={{
+                    position: 'absolute',
+                    right: '10px',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--slate-grey)',
+                    cursor: 'pointer',
+                    padding: '4px',
+                    display: 'flex',
+                    alignItems: 'center',
+                  }}
+                >
+                  {showRecoveryPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
+            </div>
+            <div className="form-group">
+              <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <KeyRound size={14} /> Confirm New Password
+              </label>
               <input
-                type="password"
+                type={showRecoveryPassword ? 'text' : 'password'}
                 className="form-input"
-                placeholder="Enter new password"
-                value={newRecoveryPassword}
-                onChange={(e) => setNewRecoveryPassword(e.target.value)}
+                placeholder="Re-enter new password"
+                value={confirmRecoveryPassword}
+                onChange={(e) => setConfirmRecoveryPassword(e.target.value)}
                 required
               />
             </div>
@@ -1601,6 +1695,32 @@ export function Login() {
             >
               {loading ? 'Updating Password...' : 'Update Password'}
             </button>
+            <div style={{ textAlign: 'center', marginTop: '12px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  clearPasswordRecoveryPending();
+                  setError('');
+                  setSuccessMsg('');
+                  if (user) {
+                    navigate(user.role === 'admin' ? '/admin' : '/dashboard', { replace: true });
+                  } else {
+                    setTab('signin');
+                    navigate('/login', { replace: true });
+                  }
+                }}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--slate-grey)',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel password change
+              </button>
+            </div>
           </form>
         )}
 

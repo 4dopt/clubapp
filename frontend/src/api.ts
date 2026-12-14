@@ -20,6 +20,7 @@ import {
   fetchAdminStatsFromSupabase,
   fulfillRewardQrInSupabase,
 } from './supabaseService';
+import { sendRewardRedemptionEmail } from './emailService';
 
 export interface User {
   id: string;
@@ -691,6 +692,17 @@ export const api = {
           )
         );
       }
+      sendRewardRedemptionEmail({
+        user_id: sbUser?.id,
+        to_email: sbUser?.email,
+        member_name: sbUser?.name,
+        member_id: sbUser?.member_id,
+        reward_title: reward?.title || 'Reward Item',
+        points_cost: reward?.points_cost || 150,
+        remaining_points: sbRedeem.remaining_points,
+        discount_code: sbRedeem.discount_code,
+        qr_code_token: sbRedeem.qr_code_token,
+      }).catch(() => {});
       return sbRedeem;
     }
     return request<{

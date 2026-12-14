@@ -13,6 +13,7 @@ import {
   createSignedAdminToken,
 } from './utils/securityGuard';
 import { sendPushNotification } from './utils/pushNotifications';
+import { sendWelcomeMemberEmail } from './emailService';
 
 export const USER_CACHE_KEY = 'playgolf.user';
 
@@ -562,6 +563,14 @@ export async function supabaseSignUp(
       await syncProfileAndUsersTables(localProfile, phone?.trim());
 
       setCachedUser(localProfile);
+      sendWelcomeMemberEmail({
+        user_id: localProfile.id,
+        to_email: cleanEmail,
+        member_name: cleanName,
+        member_id: memberId,
+        tier: localProfile.tier,
+        points: localProfile.points,
+      }).catch(() => {});
       return {
         authUser: { id: fallbackId, email: cleanEmail },
         session: { access_token: `local_token_${fallbackId}` },
@@ -601,13 +610,6 @@ export async function supabaseSignUp(
     created_at: new Date().toISOString(),
   };
 
-  // Save locally as well so subsequent logins are instantaneous even if email isn't verified yet
-  saveLocalFallbackAccount({
-    ...newProfile,
-    password,
-    phone: phone?.trim() || undefined,
-  });
-
   // Await sync to 'profiles' and 'users' tables before returning so member is guaranteed to be saved in Supabase
   await syncProfileAndUsersTables(newProfile, phone?.trim());
   try {
@@ -622,13 +624,38 @@ export async function supabaseSignUp(
     /* ignore if already logged */
   }
 
-  // Direct sign-up without waiting for email confirmation
-  const activeSession = authData.session || { access_token: `local_token_${newProfile.id}` };
+  // When "Confirm email" is enabled in Supabase Auth, authData.session is null until the user clicks the confirmation link
+  const requiresConfirmation = !authData.session;
+
+  if (requiresConfirmation) {
+    setCachedUser(null);
+    return {
+      authUser: userObj,
+      session: null,
+      profile: newProfile,
+      requiresEmailConfirmation: true,
+    };
+  }
+
+  // Immediate session (when email confirmations are disabled in Supabase)
+  saveLocalFallbackAccount({
+    ...newProfile,
+    password,
+    phone: phone?.trim() || undefined,
+  });
   setCachedUser(newProfile);
+  sendWelcomeMemberEmail({
+    user_id: newProfile.id,
+    to_email: cleanEmail,
+    member_name: cleanName,
+    member_id: memberId,
+    tier: newProfile.tier,
+    points: newProfile.points,
+  }).catch(() => {});
 
   return {
     authUser: userObj,
-    session: activeSession,
+    session: authData.session,
     profile: newProfile,
     requiresEmailConfirmation: false,
   };
@@ -704,18 +731,20 @@ export async function supabaseSignIn(email: string, password: string) {
   }
 
   if (error) {
-    // Direct sign-in support even if email confirmation hasn't been clicked yet
-    if (
-      error.message?.toLowerCase().includes('email not confirmed') ||
-      isSupabaseGatewayOrTimeoutError(error)
-    ) {
+    if (error.message?.toLowerCase().includes('email not confirmed')) {
+      throw new Error(
+        'Please verify your email address before signing in. Check your inbox (or spam folder) for your confirmation link, or tap Resend Verification Email below.'
+      );
+    }
+
+    // Fallback when Supabase Auth gateway experiences a transient 5xx/timeout
+    if (isSupabaseGatewayOrTimeoutError(error)) {
       const dbMember = await dbMemberPromise;
-      if (dbMember) {
+      if (dbMember && localMatch) {
         if (dbMember.suspended) {
           throw new Error('Your member account has been suspended. Please contact club reception.');
         }
         clearRateLimit(`auth_signin_${cleanEmail}`);
-        saveLocalFallbackAccount({ ...dbMember, password });
         setCachedUser(dbMember);
         return {
           session: {
@@ -800,7 +829,7 @@ export async function supabaseResetPassword(email: string) {
     throw new Error(`Please wait ${resetLimit.retryAfterSeconds} seconds before requesting another password reset email.`);
   }
   const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
-    redirectTo: `${window.location.origin}/login`,
+    redirectTo: `${window.location.origin}/login?mode=recovery`,
   });
   if (error) {
     if (isSupabaseGatewayOrTimeoutError(error)) {
@@ -837,8 +866,19 @@ export async function supabaseResendVerificationEmail(email: string) {
 }
 
 export async function supabaseUpdatePassword(newPassword: string) {
-  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  const { data, error } = await supabase.auth.updateUser({ password: newPassword });
   if (error) throw error;
+  const updatedEmail = (data?.user?.email || getCachedUser()?.email || '').trim().toLowerCase();
+  if (updatedEmail) {
+    try {
+      const list = getLocalFallbackAccounts().map((a) =>
+        a.email.toLowerCase() === updatedEmail ? { ...a, password: newPassword } : a
+      );
+      localStorage.setItem(LOCAL_ACCOUNTS_STORAGE_KEY, JSON.stringify(list));
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 export async function supabaseSignOut() {
