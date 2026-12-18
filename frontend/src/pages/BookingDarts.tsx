@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -11,9 +11,12 @@ import {
   QrCode,
   Award,
   Sparkles,
+  AlertCircle,
 } from 'lucide-react';
 import { useAuth } from '../auth';
-import { BookingItem, createBooking } from '../bookingsStore';
+import { resolveCardVisualTier } from '../components/MembershipCard';
+import { BookingItem, createBooking, getTierBookingDiscountRate } from '../bookingsStore';
+import { fetchBookedSlotCountsFromSupabase } from '../supabaseService';
 import { BookingPassModal } from '../components/BookingPassModal';
 import { FoodUpsellStep, SelectedUpsellOrder } from '../components/FoodUpsellStep';
 
@@ -37,7 +40,7 @@ const DURATIONS = [
   { label: '120 mins', price: 35 },
 ];
 
-const TIME_SLOTS = ['11:30', '13:00', '14:30', '16:00', '17:30', '19:00', '20:30', '21:30'];
+const TIME_SLOTS = ['09:30', '11:00', '12:30', '14:00', '15:30', '17:00', '18:30', '20:00'];
 
 export function BookingDarts() {
   const navigate = useNavigate();
@@ -49,31 +52,77 @@ export function BookingDarts() {
   const accentSoft = '#f5f3ff';
   const accentBorder = '#ddd6fe';
 
+  const todayIso = new Date().toISOString().split('T')[0];
   const [selectedLane, setSelectedLane] = useState<string>(DARTS_LANES[1].id);
   const [selectedGame, setSelectedGame] = useState<string>('killer');
   const [selectedDuration, setSelectedDuration] = useState<string>('60 mins');
   const [players, setPlayers] = useState<number>(4);
-  const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
-  const [selectedTime, setSelectedTime] = useState<string>('19:00');
+  const [selectedDate, setSelectedDate] = useState<string>(todayIso);
+  const [selectedTime, setSelectedTime] = useState<string>('18:30');
+  const [bookingError, setBookingError] = useState<string>('');
+  const [slotCounts, setSlotCounts] = useState<Record<string, number>>({});
   const [notes, setNotes] = useState<string>('');
   const [showUpsellStep, setShowUpsellStep] = useState<boolean>(false);
   const [upsellSummary, setUpsellSummary] = useState<string>('');
   const [createdBooking, setCreatedBooking] = useState<BookingItem | null>(null);
   const [passModalBooking, setPassModalBooking] = useState<BookingItem | null>(null);
 
+  useEffect(() => {
+    fetchBookedSlotCountsFromSupabase('darts-interactive', selectedDate)
+      .then(setSlotCounts)
+      .catch(() => setSlotCounts({}));
+  }, [selectedDate]);
+
+  useEffect(() => {
+    if (selectedLane !== 'AR Darts VIP Booth' && players > 6) {
+      setPlayers(6);
+    }
+  }, [selectedLane, players]);
+
   const activeDur = DURATIONS.find((d) => d.label === selectedDuration) || DURATIONS[0];
   const vipSurcharge = selectedLane === 'AR Darts VIP Booth' ? 10 : 0;
-  const totalPrice = activeDur.price + vipSurcharge;
+  const rawSubtotal = activeDur.price + vipSurcharge;
+  const visualTier = user ? resolveCardVisualTier(user) : 'Green';
+  const discountRate = getTierBookingDiscountRate(visualTier);
+  const discountPct = Math.round(discountRate * 100);
+  const totalPrice = Number((rawSubtotal * (1 - discountRate)).toFixed(2));
+
+  const isPastTimeToday = (val: string, dateStr: string) => {
+    if (dateStr !== todayIso) return false;
+    const now = new Date();
+    const nowHm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    return val <= nowHm;
+  };
 
   const handleBookSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setBookingError('');
+    if (selectedDate < todayIso) {
+      setBookingError('Bookings cannot be made in the past.');
+      return;
+    }
+    if (isPastTimeToday(selectedTime, selectedDate)) {
+      setBookingError('Selected time slot has already passed today. Please choose a later slot or future date.');
+      return;
+    }
+    if ((slotCounts[selectedTime] || 0) >= 4) {
+      setBookingError('All AR Darts lanes are booked for this time slot. Please select another time.');
+      return;
+    }
     setShowUpsellStep(true);
   };
 
   const handleFinalizeBooking = (upsellOrder: SelectedUpsellOrder) => {
+    if (!user) {
+      setBookingError('Please sign in to complete your reservation.');
+      setShowUpsellStep(false);
+      return;
+    }
+
     const gameObj = AR_GAME_MODES.find((g) => g.id === selectedGame);
     const combinedNotes = [
       `Starting Mode: ${gameObj?.name || 'Killer AR'}`,
+      discountPct > 0 ? `${visualTier} Tier Discount: -${discountPct}% Applied` : '',
       upsellOrder.summaryText,
       notes.trim(),
     ]
@@ -83,25 +132,30 @@ export function BookingDarts() {
     const finalAmount = totalPrice + upsellOrder.upsellTotal;
     setUpsellSummary(upsellOrder.summaryText);
 
-    const newBk = createBooking({
-      user_id: user?.id || 'usr_member_1',
-      user_name: user?.name || 'Alex Morgan',
-      user_member_id: user?.member_id || 'PG-2445B5',
-      member_tier: user?.tier || 'Silver',
-      activity_id: 'darts-interactive',
-      activity_name: 'Darts Interactive Lane',
-      date: selectedDate,
-      time: selectedTime,
-      duration: selectedDuration,
-      party_size: players,
-      bay_assignment: selectedLane,
-      payment_status: 'paid',
-      price: `£${finalAmount.toFixed(2)}`,
-      notes: combinedNotes,
-    });
+    try {
+      const newBk = createBooking({
+        user_id: user.id,
+        user_name: user.name,
+        user_member_id: user.member_id,
+        member_tier: user.tier || 'Silver',
+        activity_id: 'darts-interactive',
+        activity_name: 'Darts Interactive Lane',
+        date: selectedDate,
+        time: selectedTime,
+        duration: selectedDuration,
+        party_size: players,
+        bay_assignment: selectedLane,
+        payment_status: 'pay_at_desk',
+        price: `£${finalAmount.toFixed(2)}`,
+        notes: combinedNotes,
+      });
 
-    setShowUpsellStep(false);
-    setCreatedBooking(newBk);
+      setShowUpsellStep(false);
+      setCreatedBooking(newBk);
+    } catch (err: any) {
+      setShowUpsellStep(false);
+      setBookingError(err?.message || 'Unable to create booking. Please check your active booking limits.');
+    }
   };
 
   return (
@@ -274,7 +328,7 @@ export function BookingDarts() {
               </div>
             )}
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>Duration & Group:</span>
+              <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>Pay at Reception:</span>
               <span style={{ color: 'var(--text-primary)', fontWeight: 800 }}>{createdBooking.duration} • {createdBooking.party_size} Players ({createdBooking.price})</span>
             </div>
           </div>
@@ -459,26 +513,33 @@ export function BookingDarts() {
                 <Users size={15} color={accent} /> Players in Lane:
               </span>
               <div style={{ display: 'flex', gap: '6px' }}>
-                {[2, 4, 6, 8].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => setPlayers(n)}
-                    style={{
-                      width: '36px',
-                      height: '36px',
-                      borderRadius: '10px',
-                      border: players === n ? `2px solid ${accent}` : '1px solid var(--border-color)',
-                      background: players === n ? accentSoft : '#ffffff',
-                      color: players === n ? accent : 'var(--text-secondary)',
-                      fontWeight: 800,
-                      fontSize: '0.82rem',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {n}
-                  </button>
-                ))}
+                {[2, 4, 6, 8].map((n) => {
+                  const maxAllowed = selectedLane === 'AR Darts VIP Booth' ? 8 : 6;
+                  const disabled = n > maxAllowed;
+                  return (
+                    <button
+                      key={n}
+                      type="button"
+                      disabled={disabled}
+                      title={disabled ? 'Select AR Darts VIP Booth for 8 players' : undefined}
+                      onClick={() => setPlayers(n)}
+                      style={{
+                        width: '36px',
+                        height: '36px',
+                        borderRadius: '10px',
+                        border: players === n ? `2px solid ${accent}` : '1px solid var(--border-color)',
+                        background: disabled ? '#f1f5f9' : players === n ? accentSoft : '#ffffff',
+                        color: disabled ? '#94a3b8' : players === n ? accent : 'var(--text-secondary)',
+                        fontWeight: 800,
+                        fontSize: '0.82rem',
+                        cursor: disabled ? 'not-allowed' : 'pointer',
+                        opacity: disabled ? 0.55 : 1,
+                      }}
+                    >
+                      {n}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -500,8 +561,12 @@ export function BookingDarts() {
               <input
                 type="date"
                 className="form-input"
+                min={todayIso}
                 value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
+                onChange={(e) => {
+                  setSelectedDate(e.target.value);
+                  setBookingError('');
+                }}
                 required
               />
             </div>
@@ -513,23 +578,31 @@ export function BookingDarts() {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px' }}>
                 {TIME_SLOTS.map((t) => {
                   const active = selectedTime === t;
+                  const isFull = (slotCounts[t] || 0) >= 4;
+                  const isPast = isPastTimeToday(t, selectedDate);
+                  const disabled = isFull || isPast;
                   return (
                     <button
                       type="button"
                       key={t}
-                      onClick={() => setSelectedTime(t)}
+                      disabled={disabled}
+                      onClick={() => {
+                        setSelectedTime(t);
+                        setBookingError('');
+                      }}
                       style={{
                         minHeight: '42px',
                         borderRadius: '11px',
                         border: active ? `2px solid ${accent}` : '1px solid var(--border-color)',
-                        background: active ? accentSoft : '#ffffff',
-                        color: active ? accent : 'var(--text-secondary)',
+                        background: disabled ? '#f1f5f9' : active ? accentSoft : '#ffffff',
+                        color: disabled ? '#94a3b8' : active ? accent : 'var(--text-secondary)',
                         fontWeight: 700,
-                        fontSize: '0.82rem',
-                        cursor: 'pointer',
+                        fontSize: '0.8rem',
+                        cursor: disabled ? 'not-allowed' : 'pointer',
+                        opacity: disabled ? 0.6 : 1,
                       }}
                     >
-                      {t}
+                      {t}{isFull ? ' Full' : ''}
                     </button>
                   );
                 })}
@@ -547,6 +620,44 @@ export function BookingDarts() {
               />
             </div>
 
+            {discountPct > 0 && (
+              <div
+                style={{
+                  marginBottom: '12px',
+                  padding: '8px 12px',
+                  borderRadius: '10px',
+                  background: '#ecfdf5',
+                  border: '1px solid #a7f3d0',
+                  color: '#047857',
+                  fontSize: '0.76rem',
+                  fontWeight: 800,
+                }}
+              >
+                ★ {visualTier} Tier Perk: {discountPct}% member discount applied (£{rawSubtotal.toFixed(2)} → £{totalPrice.toFixed(2)})
+              </div>
+            )}
+
+            {bookingError && (
+              <div
+                style={{
+                  marginBottom: '12px',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#b91c1c',
+                  fontSize: '0.78rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  fontWeight: 600,
+                }}
+              >
+                <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                <span>{bookingError}</span>
+              </div>
+            )}
+
             <button
               type="submit"
               className="btn-primary"
@@ -559,7 +670,7 @@ export function BookingDarts() {
                 boxShadow: '0 4px 14px rgba(124, 58, 237, 0.25)',
               }}
             >
-              Confirm Darts Booking (£{totalPrice}.00)
+              Reserve Darts Lane — Pay at Reception (£{totalPrice.toFixed(2)})
             </button>
           </div>
         </form>

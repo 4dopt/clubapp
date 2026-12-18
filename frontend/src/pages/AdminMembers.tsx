@@ -14,6 +14,7 @@ import {
 import { useAuth } from '../auth';
 import { adminApi, User } from '../api';
 import { getStoredBookings, BookingItem } from '../bookingsStore';
+import { supabase } from '../supabase';
 import { setMemberSuspendedInSupabase } from '../supabaseService';
 import { sanitizeCsvCell } from '../utils/securityGuard';
 import { QRCodeSVG } from 'qrcode.react';
@@ -33,9 +34,22 @@ export function AdminMembers() {
   const [adjustPoints, setAdjustPoints] = useState(100);
   const [reason, setReason] = useState('Added by reception staff');
   const [message, setMessage] = useState('');
+  const [pendingUpgrades, setPendingUpgrades] = useState<any[]>([]);
+
+  const loadPendingUpgrades = () => {
+    supabase
+      .from('tier_upgrade_requests')
+      .select('*')
+      .eq('status', 'pending_reception')
+      .order('created_at', { ascending: false })
+      .then(({ data }) => {
+        if (Array.isArray(data)) setPendingUpgrades(data);
+      });
+  };
 
   useEffect(() => {
     setBookings(getStoredBookings());
+    loadPendingUpgrades();
     if (token) {
       adminApi
         .listMembers(token, query)
@@ -44,6 +58,44 @@ export function AdminMembers() {
         .finally(() => setLoading(false));
     }
   }, [token, query]);
+
+  const handleApproveTierUpgrade = async (reqRow: any) => {
+    if (!token) return;
+    try {
+      await supabase
+        .from('tier_upgrade_requests')
+        .update({ status: 'approved', approved_at: new Date().toISOString() })
+        .eq('id', reqRow.id);
+
+      await adminApi.updateMember(token, reqRow.user_id, {
+        tier: reqRow.requested_tier,
+      });
+      if (Number(reqRow.bonus_points) > 0) {
+        const res = await adminApi.adjustPoints(
+          token,
+          reqRow.user_id,
+          Number(reqRow.bonus_points),
+          `${reqRow.requested_tier} Tier Upgrade Welcome Bonus (Paid at Reception • ${reqRow.reference_code})`
+        );
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.id === reqRow.user_id ? { ...m, tier: reqRow.requested_tier, points: res.new_points } : m
+          )
+        );
+      } else {
+        setMembers((prev) =>
+          prev.map((m) => (m.id === reqRow.user_id ? { ...m, tier: reqRow.requested_tier } : m))
+        );
+      }
+
+      setPendingUpgrades((prev) => prev.filter((u) => u.id !== reqRow.id));
+      setMessage(
+        `✅ Activated ${reqRow.requested_tier} Tier for ${reqRow.user_name} (${reqRow.reference_code}) after £${reqRow.price_gbp} reception payment!`
+      );
+    } catch (err: any) {
+      setMessage(`❌ ${err?.message || 'Could not approve tier upgrade.'}`);
+    }
+  };
 
   const handleAdjustPoints = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -179,6 +231,65 @@ export function AdminMembers() {
           <Download size={16} /> Download List (CSV)
         </button>
       </div>
+
+      {pendingUpgrades.length > 0 && (
+        <div
+          style={{
+            background: '#fffbeb',
+            border: '1.5px solid #f59e0b',
+            borderRadius: '16px',
+            padding: '16px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+          }}
+        >
+          <div style={{ fontSize: '0.86rem', fontWeight: 900, color: '#92400e' }}>
+            Pending Membership Tier Upgrades — Pay at Reception ({pendingUpgrades.length})
+          </div>
+          {pendingUpgrades.map((reqRow) => (
+            <div
+              key={reqRow.id}
+              style={{
+                background: '#ffffff',
+                border: '1px solid #fde68a',
+                borderRadius: '12px',
+                padding: '12px 14px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: '0.86rem', fontWeight: 800, color: '#0f172a' }}>
+                  {reqRow.user_name} ({reqRow.user_member_id}) → {reqRow.requested_tier} Tier (£{reqRow.price_gbp}/mo)
+                </div>
+                <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '2px' }}>
+                  Ref: <strong>{reqRow.reference_code}</strong> • +{reqRow.bonus_points} Bonus PTS on activation
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleApproveTierUpgrade(reqRow)}
+                style={{
+                  background: '#047857',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '10px',
+                  padding: '8px 14px',
+                  fontSize: '0.78rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                Payment Collected — Activate {reqRow.requested_tier}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {message && (
         <div

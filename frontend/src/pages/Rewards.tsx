@@ -541,10 +541,16 @@ export function Rewards() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(redemptionResult.discount_code || 'PLAYGOLF20');
-                    setCopiedCode(true);
-                    setTimeout(() => setCopiedCode(false), 2000);
+                  onClick={async () => {
+                    try {
+                      if (navigator.clipboard?.writeText) {
+                        await navigator.clipboard.writeText(redemptionResult.discount_code || 'PLAYGOLF20');
+                        setCopiedCode(true);
+                        setTimeout(() => setCopiedCode(false), 2000);
+                      }
+                    } catch {
+                      /* ignore clipboard restriction */
+                    }
                   }}
                   style={{
                     background: '#ffffff',
@@ -578,7 +584,7 @@ export function Rewards() {
                   marginBottom: '18px',
                 }}
               >
-                <QRCodeSVG value={redemptionResult.qr_code_token || 'QR_REDEEM_DEMO'} size={170} />
+                <QRCodeSVG value={redemptionResult.qr_code_token || redemptionResult.redemption_id || 'QR_REDEEM'} size={170} />
               </div>
             )}
 

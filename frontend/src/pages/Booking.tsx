@@ -21,6 +21,7 @@ import {
   BookingItem,
   getStoredBookings,
   syncBookingsFromSupabase,
+  updateBookingStatus,
 } from '../bookingsStore';
 import { BookingPassModal } from '../components/BookingPassModal';
 
@@ -340,7 +341,7 @@ export function Booking() {
                   )}
                   {bk.party_size && (
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                      <Users size={14} /> {bk.party_size} Pax {bk.price ? `(${bk.price})` : ''}
+                      <Users size={14} /> {bk.party_size} Pax {bk.price ? `(${bk.price} • ${bk.payment_status === 'paid' ? 'Paid' : 'Pay at Reception'})` : ''}
                     </span>
                   )}
                 </div>
@@ -351,19 +352,48 @@ export function Booking() {
                   </div>
                 )}
 
-                <button
-                  onClick={() => setSelectedPassBooking(bk)}
-                  className="btn-primary"
-                  style={{
-                    height: '44px',
-                    fontSize: '0.85rem',
-                    fontWeight: 800,
-                    background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
-                    borderRadius: '12px',
-                  }}
-                >
-                  <QrCode size={17} /> Show Pass at Reception
-                </button>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    onClick={() => setSelectedPassBooking(bk)}
+                    className="btn-primary"
+                    style={{
+                      flex: 1,
+                      height: '44px',
+                      fontSize: '0.85rem',
+                      fontWeight: 800,
+                      background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
+                      borderRadius: '12px',
+                    }}
+                  >
+                    <QrCode size={17} /> Show Pass at Reception
+                  </button>
+
+                  {bk.status === 'confirmed' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm(`Cancel reservation ${bk.booking_code} for ${bk.activity_name} on ${bk.date} at ${bk.time}?`)) {
+                          updateBookingStatus(bk.id, 'cancelled');
+                          reloadUserBookings();
+                        }
+                      }}
+                      style={{
+                        height: '44px',
+                        padding: '0 14px',
+                        borderRadius: '12px',
+                        border: '1px solid #fecaca',
+                        background: '#fef2f2',
+                        color: '#dc2626',
+                        fontSize: '0.78rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
               </div>
             ))
           )}
@@ -490,7 +520,7 @@ export function Booking() {
               <Award size={17} />
             </div>
             <span>
-              Earn <strong style={{ color: 'var(--brand-green)' }}>+100 Loyalty Points</strong> on reception check-in for every reservation.
+              Earn <strong style={{ color: 'var(--brand-green)' }}>+100 Loyalty Points per visit</strong> on reception check-in plus <strong style={{ color: 'var(--brand-green)' }}>5 points per £1 spent</strong>.
             </span>
           </div>
 

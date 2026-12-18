@@ -10,17 +10,44 @@ import {
   releaseActionMutex,
   checkMemberQrScanCooldown,
   logSecurityAuditEvent,
-  createSignedAdminToken,
 } from './utils/securityGuard';
 import { sendPushNotification } from './utils/pushNotifications';
 import { sendWelcomeMemberEmail } from './emailService';
 
 export const USER_CACHE_KEY = 'playgolf.user';
 
+// Purge any legacy plaintext local_accounts cache on startup
+try {
+  if (typeof localStorage !== 'undefined') {
+    localStorage.removeItem('playgolf.local_accounts');
+  }
+} catch {
+  /* ignore */
+}
+
+function secureRandomDigits(length: number = 6): string {
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    const min = Math.pow(10, length - 1);
+    const span = 9 * min;
+    return String(min + (arr[0] % span));
+  }
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
+export function secureRandomHex(bytes: number = 5): string {
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    const arr = new Uint8Array(bytes);
+    crypto.getRandomValues(arr);
+    return Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+  }
+  return Math.random().toString(36).substring(2, 2 + bytes * 2).toUpperCase();
+}
+
 // Helper to generate member ID
 export function generateMemberId(): string {
-  const n = Math.floor(100000 + Math.random() * 900000);
-  return `PG-${n}`;
+  return `PG-${secureRandomDigits(6)}`;
 }
 
 export function deriveMemberIdFromUuid(userId: string): string {
@@ -66,7 +93,7 @@ export function buildMemberQrToken(memberId: string, existingToken?: string | nu
     return existingToken.trim();
   }
   const cleanMemberId = (memberId || '').trim().replace('-', '').toUpperCase();
-  return `QR_MEMBER_${cleanMemberId || Math.floor(100000 + Math.random() * 900000)}`;
+  return `QR_MEMBER_${cleanMemberId || secureRandomDigits(6)}`;
 }
 
 export async function generateUniqueMemberId(): Promise<string> {
@@ -138,36 +165,14 @@ export function setCachedUser(user: User | null): void {
   }
 }
 
-// Helper to update points/tier in local offline fallback accounts so cached accounts never drift
+// No-op stub retained only for safe call-site removal (plaintext password cache removed)
 export function updateLocalFallbackAccountPoints(
-  userIdOrEmailOrMemberId: string,
-  newPoints: number,
-  newTier: 'Silver' | 'Gold' | 'Platinum',
-  newYtd?: number
+  _userIdOrEmailOrMemberId: string,
+  _newPoints: number,
+  _newTier: 'Silver' | 'Gold' | 'Platinum',
+  _newYtd?: number
 ): void {
-  try {
-    const clean = (userIdOrEmailOrMemberId || '').trim().toLowerCase();
-    if (!clean) return;
-    const list = getLocalFallbackAccounts();
-    let updated = false;
-    for (const a of list) {
-      if (
-        (a.id && a.id.toLowerCase() === clean) ||
-        (a.email && a.email.toLowerCase() === clean) ||
-        (a.member_id && a.member_id.toLowerCase() === clean)
-      ) {
-        a.points = newPoints;
-        a.tier = newTier;
-        if (typeof newYtd === 'number') a.points_ytd = newYtd;
-        updated = true;
-      }
-    }
-    if (updated) {
-      localStorage.setItem(LOCAL_ACCOUNTS_STORAGE_KEY, JSON.stringify(list));
-    }
-  } catch {
-    /* ignore storage errors */
-  }
+  // Intentionally empty: passwords and local account shadows are no longer stored in localStorage
 }
 
 // Helper to keep both 'profiles' and legacy 'users' tables synchronized in Supabase
@@ -292,46 +297,6 @@ export async function syncProfileAndUsersTables(profile: User, phone?: string): 
 }
 
 // ==================== AUTH SERVICES ====================
-
-export const LOCAL_ACCOUNTS_STORAGE_KEY = 'playgolf.local_accounts';
-
-interface LocalFallbackAccount {
-  id: string;
-  email: string;
-  password: string;
-  name: string;
-  phone?: string;
-  role: 'member' | 'staff' | 'admin';
-  member_id: string;
-  tier: 'Silver' | 'Gold' | 'Platinum';
-  points: number;
-  points_ytd: number;
-  qr_token: string;
-  created_at: string;
-}
-
-function getLocalFallbackAccounts(): LocalFallbackAccount[] {
-  try {
-    const raw = localStorage.getItem(LOCAL_ACCOUNTS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveLocalFallbackAccount(acct: LocalFallbackAccount): void {
-  try {
-    const list = getLocalFallbackAccounts().filter(
-      (a) => a.email.toLowerCase() !== acct.email.toLowerCase()
-    );
-    list.unshift(acct);
-    localStorage.setItem(LOCAL_ACCOUNTS_STORAGE_KEY, JSON.stringify(list));
-  } catch {
-    /* ignore */
-  }
-}
 
 function isSupabaseGatewayOrTimeoutError(err: any): boolean {
   if (!err) return false;
@@ -485,7 +450,7 @@ export async function supabaseSignUp(
   }
 
   // Log if someone tried the '%admin%' email substring privilege escalation trick
-  if (cleanEmail.includes('admin') && cleanEmail !== 'jay@gmail.com') {
+  if (cleanEmail.includes('admin') && !isAuthorizedAdminUser(cleanEmail, null)) {
     logSecurityAuditEvent({
       event_type: 'ADMIN_PRIVILEGE_ESCALATION_BLOCKED',
       severity: 'critical',
@@ -533,50 +498,8 @@ export async function supabaseSignUp(
       throw new Error('An account with this email already exists. Please sign in instead.');
     }
 
-    // If Supabase Auth is slow or returning 504 Gateway Timeout ("{}"), create with a valid UUID and persist to Supabase tables
     if (isSupabaseGatewayOrTimeoutError(authError)) {
-      const safeRole = isAuthorizedAdminUser(cleanEmail, null) ? 'admin' : 'member';
-      const fallbackId = ensureValidUuid(null, cleanEmail);
-      const qrTok = buildMemberQrToken(memberId);
-      const nowIso = new Date().toISOString();
-
-      const localProfile: User = {
-        id: fallbackId,
-        email: cleanEmail,
-        name: cleanName,
-        role: safeRole,
-        member_id: memberId,
-        tier: 'Silver',
-        points: 250,
-        points_ytd: 250,
-        qr_token: qrTok,
-        created_at: nowIso,
-      };
-
-      saveLocalFallbackAccount({
-        ...localProfile,
-        password,
-        phone: phone?.trim() || undefined,
-      });
-
-      // Await persistence to Supabase PostgREST tables with valid UUID so member always appears in database
-      await syncProfileAndUsersTables(localProfile, phone?.trim());
-
-      setCachedUser(localProfile);
-      sendWelcomeMemberEmail({
-        user_id: localProfile.id,
-        to_email: cleanEmail,
-        member_name: cleanName,
-        member_id: memberId,
-        tier: localProfile.tier,
-        points: localProfile.points,
-      }).catch(() => {});
-      return {
-        authUser: { id: fallbackId, email: cleanEmail },
-        session: { access_token: `local_token_${fallbackId}` },
-        profile: localProfile,
-        requiresEmailConfirmation: false,
-      };
+      throw new Error('Authentication server is temporarily busy. Please try again in a few seconds.');
     }
 
     throw new Error(
@@ -638,11 +561,6 @@ export async function supabaseSignUp(
   }
 
   // Immediate session (when email confirmations are disabled in Supabase)
-  saveLocalFallbackAccount({
-    ...newProfile,
-    password,
-    phone: phone?.trim() || undefined,
-  });
   setCachedUser(newProfile);
   sendWelcomeMemberEmail({
     user_id: newProfile.id,
@@ -672,48 +590,6 @@ export async function supabaseSignIn(email: string, password: string) {
     );
   }
 
-  // Fast-path: if this account signed up on this device with matching password, allow direct sign-in
-  const localMatch = getLocalFallbackAccounts().find(
-    (a) => a.email.toLowerCase() === cleanEmail && a.password && a.password === password
-  );
-  if (localMatch) {
-    clearRateLimit(`auth_signin_${cleanEmail}`);
-    const validId = ensureValidUuid(localMatch.id, localMatch.email);
-    const localUser: User = {
-      id: validId,
-      email: localMatch.email,
-      name: localMatch.name,
-      role: isAuthorizedAdminUser(localMatch.email, localMatch.role) ? 'admin' : 'member',
-      member_id: localMatch.member_id,
-      tier: localMatch.tier,
-      points: localMatch.points,
-      points_ytd: localMatch.points_ytd,
-      qr_token: localMatch.qr_token,
-      created_at: localMatch.created_at,
-    };
-    setCachedUser(localUser);
-    lookupMemberFromPostgrestByEmail(cleanEmail)
-      .then((dbUser) => {
-        if (dbUser && !dbUser.suspended) {
-          setCachedUser(dbUser);
-          window.dispatchEvent(new CustomEvent('playgolf-profile-synced', { detail: dbUser }));
-        } else if (!dbUser) {
-          syncProfileAndUsersTables(localUser, localMatch.phone).catch(() => {});
-        }
-      })
-      .catch(() => {});
-    return {
-      session: {
-        access_token:
-          localUser.role === 'admin' ? createSignedAdminToken() : `local_token_${localUser.id}`,
-      },
-      user: localUser,
-    };
-  }
-
-  // Run Supabase Auth and PostgREST member lookup IN PARALLEL
-  const dbMemberPromise = lookupMemberFromPostgrestByEmail(cleanEmail);
-
   let data: any = null;
   let error: any = null;
   try {
@@ -722,7 +598,7 @@ export async function supabaseSignIn(email: string, password: string) {
         email: cleanEmail,
         password,
       }),
-      5000
+      7000
     );
     data = res.data;
     error = res.error;
@@ -735,25 +611,6 @@ export async function supabaseSignIn(email: string, password: string) {
       throw new Error(
         'Please verify your email address before signing in. Check your inbox (or spam folder) for your confirmation link, or tap Resend Verification Email below.'
       );
-    }
-
-    // Fallback when Supabase Auth gateway experiences a transient 5xx/timeout
-    if (isSupabaseGatewayOrTimeoutError(error)) {
-      const dbMember = await dbMemberPromise;
-      if (dbMember && localMatch) {
-        if (dbMember.suspended) {
-          throw new Error('Your member account has been suspended. Please contact club reception.');
-        }
-        clearRateLimit(`auth_signin_${cleanEmail}`);
-        setCachedUser(dbMember);
-        return {
-          session: {
-            access_token:
-              dbMember.role === 'admin' ? createSignedAdminToken() : `local_token_${dbMember.id}`,
-          },
-          user: dbMember,
-        };
-      }
     }
 
     if (error.message?.toLowerCase().includes('invalid login credentials')) {
@@ -774,13 +631,16 @@ export async function supabaseSignIn(email: string, password: string) {
   // Build immediate profile from session/cache so sign-in finishes immediately after auth
   const cached = getCachedUser();
   const buildImmediateProfile = (): User => {
+    const emailStr = (data.user!.email || cleanEmail).toLowerCase();
+    const isAdmin = isAuthorizedAdminUser(emailStr, data.user!.app_metadata?.role);
     if (cached && cached.id === data.user!.id) {
-      return cached;
+      return {
+        ...cached,
+        role: isAdmin || isAuthorizedAdminUser(emailStr, cached.role) ? 'admin' : 'member',
+      };
     }
     const memberId =
       data.user!.user_metadata?.member_id || deriveMemberIdFromUuid(data.user!.id);
-    const emailStr = (data.user!.email || cleanEmail).toLowerCase();
-    const isAdmin = isAuthorizedAdminUser(emailStr, null);
     return {
       id: data.user!.id,
       email: emailStr,
@@ -795,18 +655,17 @@ export async function supabaseSignIn(email: string, password: string) {
     };
   };
 
-  // Race DB profile fetch against a 400ms budget; if DB takes longer, return immediate profile and sync in background
+  // Race DB profile fetch against an 800ms budget; if DB takes longer, return immediate profile and sync in background
   const profilePromise = fetchProfileFromSupabase(
     data.user.id,
     data.user.email || cleanEmail,
     data.user.user_metadata
   );
   const fastFallbackPromise = new Promise<User>((resolve) =>
-    setTimeout(() => resolve(buildImmediateProfile()), 400)
+    setTimeout(() => resolve(buildImmediateProfile()), 800)
   );
 
   const profile =
-    (await dbMemberPromise) ||
     (await Promise.race([profilePromise, fastFallbackPromise])) ||
     buildImmediateProfile();
 
@@ -816,7 +675,6 @@ export async function supabaseSignIn(email: string, password: string) {
     throw new Error('Your member account has been suspended. Please contact club reception.');
   }
 
-  saveLocalFallbackAccount({ ...profile, password });
   setCachedUser(profile);
 
   return { session: data.session, user: profile };
@@ -866,18 +724,21 @@ export async function supabaseResendVerificationEmail(email: string) {
 }
 
 export async function supabaseUpdatePassword(newPassword: string) {
-  const { data, error } = await supabase.auth.updateUser({ password: newPassword });
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
   if (error) throw error;
-  const updatedEmail = (data?.user?.email || getCachedUser()?.email || '').trim().toLowerCase();
-  if (updatedEmail) {
-    try {
-      const list = getLocalFallbackAccounts().map((a) =>
-        a.email.toLowerCase() === updatedEmail ? { ...a, password: newPassword } : a
-      );
-      localStorage.setItem(LOCAL_ACCOUNTS_STORAGE_KEY, JSON.stringify(list));
-    } catch {
-      /* ignore */
-    }
+}
+
+export async function deleteOwnAccountInSupabase(): Promise<void> {
+  const { error } = await supabase.rpc('rpc_delete_own_account');
+  if (error) {
+    throw new Error(error.message || 'Unable to delete account right now. Please contact help@contact.playgolfapp.co.uk.');
+  }
+  await supabaseSignOut();
+  try {
+    localStorage.removeItem('playgolf.token');
+    localStorage.removeItem('playgolf.admin_token');
+  } catch {
+    /* ignore */
   }
 }
 
@@ -928,9 +789,12 @@ export async function fetchProfileFromSupabase(
         id: profileData.id,
         email: profileData.email || legacyUser?.email || fallbackEmail || '',
         name: profileData.name || legacyUser?.name || userMetadata?.name || 'Member',
-        role:
-          profileData.role ||
-          (legacyUser?.role === 'admin' || profileData.email === 'jay@gmail.com' ? 'admin' : 'member'),
+        role: isAuthorizedAdminUser(
+          profileData.email || legacyUser?.email || fallbackEmail,
+          profileData.role || legacyUser?.role
+        )
+          ? 'admin'
+          : 'member',
         member_id: resolvedMemberId,
         tier: resolvedTier,
         points: resolvedPoints,
@@ -1130,7 +994,7 @@ export async function fetchRewardsFromSupabase(activeOnly: boolean = true): Prom
 export async function saveRewardToSupabase(reward: Reward): Promise<Reward | null> {
   try {
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reward.id || '');
-    const payload: Record<string, any> = {
+    const corePayload: Record<string, any> = {
       title: reward.title,
       description: reward.description,
       points_cost: Number(reward.points_cost) || 100,
@@ -1140,17 +1004,41 @@ export async function saveRewardToSupabase(reward: Reward): Promise<Reward | nul
       redemption_type: reward.redemption_type || 'qr',
       discount_code: reward.discount_code || null,
     };
-    if (isUuid) {
-      payload.id = reward.id;
+    if (isUuid || (reward.id && !reward.id.startsWith('rew_'))) {
+      corePayload.id = reward.id;
     }
+
+    const fullPayload: Record<string, any> = {
+      ...corePayload,
+      min_tier: reward.min_tier || 'Silver',
+      featured: Boolean(reward.featured),
+      stock_limit: typeof reward.stock_limit === 'number' ? reward.stock_limit : null,
+      redeemed_count: Number(reward.redeemed_count) || 0,
+      retail_value: reward.retail_value || null,
+      validity_days: Number(reward.validity_days) || 30,
+      terms: reward.terms || null,
+      is_early_win: Boolean(reward.is_early_win),
+    };
+
     const { data, error } = await supabase
       .from('rewards')
-      .upsert(payload)
+      .upsert(fullPayload)
       .select()
       .maybeSingle();
 
-    if (error || !data) return null;
-    return { ...reward, ...(data as Reward) };
+    if (!error && data) {
+      return { ...reward, ...(data as Reward) };
+    }
+
+    // Fallback to core columns if extended columns migration hasn't been executed yet
+    const { data: fallbackData, error: fallbackErr } = await supabase
+      .from('rewards')
+      .upsert(corePayload)
+      .select()
+      .maybeSingle();
+
+    if (fallbackErr || !fallbackData) return null;
+    return { ...reward, ...(fallbackData as Reward) };
   } catch {
     return null;
   }
@@ -1289,7 +1177,7 @@ export async function redeemRewardInSupabase(rewardId: string): Promise<{
     const newPoints = currentPoints - reward.points_cost;
     const qrCodeToken =
       reward.redemption_type === 'qr'
-        ? `QR_REDEEM_${Math.random().toString(36).substring(2, 10).toUpperCase()}`
+        ? `QR_REDEEM_${secureRandomHex(5)}`
         : undefined;
 
     // Optimistic concurrency guard: only update if database points >= reward.points_cost
@@ -1404,41 +1292,15 @@ export async function fetchAllMembersFromSupabase(searchQuery?: string): Promise
           id: p.id,
           email: p.email || uRow?.email || '',
           name: p.name || uRow?.name || 'Member',
-          role: p.role || (uRow?.role === 'admin' ? 'admin' : 'member'),
+          role: isAuthorizedAdminUser(p.email || uRow?.email, p.role || uRow?.role) ? 'admin' : 'member',
           member_id: memberId,
           tier: uRow?.tier || p.tier || computedTier,
           points: pts,
           points_ytd: ptsYtd,
           qr_token: buildMemberQrToken(memberId, p.qr_token),
           created_at: p.created_at || uRow?.joined_at || new Date().toISOString(),
-          suspended: uRow?.suspended || false,
+          suspended: Boolean(p.suspended || uRow?.suspended),
         });
-      }
-    }
-
-    // Auto-recover & merge any local fallback accounts stored on this browser into Supabase and the member map
-    const localFallbacks = getLocalFallbackAccounts();
-    for (const loc of localFallbacks) {
-      const validId = ensureValidUuid(loc.id, loc.email);
-      const alreadyByEmail = Array.from(map.values()).some(
-        (m) => m.email && loc.email && m.email.toLowerCase() === loc.email.toLowerCase()
-      );
-      if (!map.has(validId) && !alreadyByEmail) {
-        const recoveredUser: User = {
-          id: validId,
-          email: loc.email,
-          name: loc.name,
-          role: isAuthorizedAdminUser(loc.email, loc.role) ? 'admin' : 'member',
-          member_id: loc.member_id || deriveMemberIdFromUuid(validId),
-          tier: loc.tier || 'Silver',
-          points: typeof loc.points === 'number' ? loc.points : 250,
-          points_ytd: typeof loc.points_ytd === 'number' ? loc.points_ytd : 250,
-          qr_token: buildMemberQrToken(loc.member_id, loc.qr_token),
-          created_at: loc.created_at || new Date().toISOString(),
-        };
-        map.set(validId, recoveredUser);
-        // Push recovered local account to Supabase in background
-        syncProfileAndUsersTables(recoveredUser, loc.phone).catch(() => {});
       }
     }
 
@@ -1661,7 +1523,7 @@ function packBookingForSupabase(booking: BookingItem) {
     duration: booking.duration || '60 mins',
     party_size: booking.party_size || 1,
     bay_assignment: booking.bay_assignment || 'Assigned at Reception',
-    payment_status: booking.payment_status || 'paid',
+    payment_status: booking.payment_status || 'pay_at_desk',
     price: booking.price || '£20.00',
   };
   const packedNotes = `${cleanNotes}${BOOKING_META_DELIMITER}${JSON.stringify(meta)}`;
@@ -1712,7 +1574,7 @@ function unpackBookingFromSupabase(row: any): BookingItem {
     duration: parsedMeta.duration || row.duration,
     party_size: parsedMeta.party_size || row.party_size,
     bay_assignment: parsedMeta.bay_assignment || row.bay_assignment,
-    payment_status: parsedMeta.payment_status || row.payment_status || 'paid',
+    payment_status: parsedMeta.payment_status || row.payment_status || 'pay_at_desk',
     price: parsedMeta.price || row.price,
     status: row.status || 'confirmed',
     notes: cleanNotes,
@@ -1737,17 +1599,41 @@ export async function fetchBookingsFromSupabase(): Promise<BookingItem[]> {
   }
 }
 
-export async function saveBookingToSupabase(booking: BookingItem): Promise<boolean> {
+export async function fetchBookedSlotCountsFromSupabase(
+  activityId: string,
+  date: string
+): Promise<Record<string, number>> {
+  try {
+    const { data, error } = await supabase.rpc('rpc_get_slot_availability', {
+      p_activity_id: activityId,
+      p_date: date,
+    });
+    if (!error && Array.isArray(data)) {
+      const counts: Record<string, number> = {};
+      for (const row of data) {
+        if (row?.slot_time) {
+          counts[String(row.slot_time)] = Number(row.booked_count) || 0;
+        }
+      }
+      return counts;
+    }
+  } catch {
+    /* fallback below */
+  }
+  return {};
+}
+
+export async function saveBookingToSupabase(booking: BookingItem): Promise<{ ok: boolean; error?: string }> {
   try {
     const row = packBookingForSupabase(booking);
     const { error } = await supabase.from('bookings').upsert(row);
     if (error) {
       console.warn('Supabase booking insert warning:', error.message);
-      return false;
+      return { ok: false, error: error.message };
     }
-    return true;
-  } catch {
-    return false;
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Network error saving booking' };
   }
 }
 
@@ -1813,7 +1699,7 @@ export async function logVisitInSupabaseOrStore(qrText: string, pointsDelta: num
         // Support Admin preset token
         if (
           (cleanUpper === 'PG-000001' || cleanUpper === 'QR_ADMIN_JAY') &&
-          (p.role === 'admin' || pEmailLower === 'jay@gmail.com')
+          isAuthorizedAdminUser(pEmailLower, p.role)
         ) {
           return true;
         }

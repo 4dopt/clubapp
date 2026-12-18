@@ -1,14 +1,8 @@
-import { API_BASE } from './config';
-import {
-  checkRateLimit,
-  clearRateLimit,
-  checkMemberQrScanCooldown,
-  createSignedAdminToken,
-} from './utils/securityGuard';
 import {
   logVisitInSupabaseOrStore,
   adjustMemberPointsInSupabase,
   fetchCurrentUserFromSupabase,
+  fetchProfileFromSupabase,
   fetchRewardsFromSupabase,
   saveRewardToSupabase,
   deleteRewardFromSupabase,
@@ -19,6 +13,7 @@ import {
   fetchAllMembersFromSupabase,
   fetchAdminStatsFromSupabase,
   fulfillRewardQrInSupabase,
+  syncProfileAndUsersTables,
 } from './supabaseService';
 import { sendRewardRedemptionEmail } from './emailService';
 
@@ -129,30 +124,19 @@ export interface AdminStats {
   }>;
 }
 
-const MOCK_ADMIN_USER: User = {
-  id: 'usr_admin_jay',
-  email: 'jay@gmail.com',
-  name: 'Jay (Admin)',
-  role: 'admin',
-  member_id: 'PG-000001',
-  tier: 'Platinum',
-  points: 22500,
-  points_ytd: 22500,
-  qr_token: 'QR_ADMIN_JAY',
-  created_at: '2026-01-01T00:00:00.000Z',
-};
-
-const MOCK_MEMBER_USER: User = {
-  id: 'usr_member_1',
-  email: 'alex@example.com',
-  name: 'Alex Morgan',
-  role: 'member',
-  member_id: 'PG-2445B5',
-  tier: 'Silver',
-  points: 250,
-  points_ytd: 250,
-  qr_token: 'QR_MEMBER_2445B5',
-  created_at: '2026-02-01T00:00:00.000Z',
+const EMPTY_ADMIN_STATS: AdminStats = {
+  points_issued_today: 0,
+  visits_today: 0,
+  redemptions_today: 0,
+  total_members: 0,
+  tiers: { Silver: 0, Gold: 0, Platinum: 0 },
+  week_earn_total: 0,
+  week_redeem_total: 0,
+  points_outstanding: 0,
+  daily_trends: [],
+  hourly_traffic: [],
+  top_members: [],
+  recent: [],
 };
 
 const REWARDS_STORAGE_KEY = 'playgolf.rewards_catalog';
@@ -343,300 +327,14 @@ export function saveStoredRedemptions(redemptions: RewardRedemption[]): void {
   }
 }
 
-const MOCK_TRANSACTIONS: Transaction[] = [];
-
-const MOCK_ADMIN_STATS: AdminStats = {
-  points_issued_today: 0,
-  visits_today: 0,
-  redemptions_today: 0,
-  total_members: 0,
-  tiers: { Silver: 0, Gold: 0, Platinum: 0 },
-  week_earn_total: 0,
-  week_redeem_total: 0,
-  points_outstanding: 0,
-  daily_trends: [],
-  hourly_traffic: [],
-  top_members: [],
-  recent: [],
-};
-
-function getMockFallback<T>(path: string, options: RequestInit): T {
-  let body: any = {};
-  if (options && options.body && typeof options.body === 'string') {
-    try {
-      body = JSON.parse(options.body);
-    } catch {
-      body = {};
-    }
-  }
-
-  if (path === '/api/auth/otp/request') {
-    return { message: 'Code sent (Demo Mode: 123456)', otp_sent: true } as unknown as T;
-  }
-
-  if (path === '/api/auth/otp/verify') {
-    const email = (body.email || '').trim().toLowerCase();
-    const otp = (body.otp || '').trim();
-    if (email === 'jay@gmail.com') {
-      if (otp !== '123456' && otp.length > 0) {
-        throw new Error('Invalid admin password');
-      }
-      return { token: 'demo-admin-token-jay', user: MOCK_ADMIN_USER } as unknown as T;
-    }
-    const name = body.name ? body.name.trim() : 'Alex Morgan';
-    return {
-      token: `demo-member-token-${email}`,
-      user: { ...MOCK_MEMBER_USER, email, name: name || MOCK_MEMBER_USER.name },
-    } as unknown as T;
-  }
-
-  if (path === '/api/admin/login') {
-    const rl = checkRateLimit('admin_pin_login', 4, 5 * 60 * 1000, 90 * 1000);
-    if (!rl.allowed) {
-      throw new Error(`Security Lockout: Too many failed Admin PIN attempts. Locked for ${rl.retryAfterSeconds}s.`);
-    }
-    const pin = (body.pin || '').trim();
-    const expectedPin = (import.meta as any).env?.VITE_ADMIN_PIN || '123456';
-    if (pin === expectedPin) {
-      clearRateLimit('admin_pin_login');
-      return { admin_token: createSignedAdminToken() } as unknown as T;
-    }
-    throw new Error('Invalid Admin PIN');
-  }
-
-  if (path === '/api/admin/me') {
-    return { ok: true, role: 'admin', email: 'jay@gmail.com' } as unknown as T;
-  }
-
-  if (path === '/api/admin/logout') {
-    return { ok: true } as unknown as T;
-  }
-
-  if (path === '/api/auth/me') {
-    const authHeader = (options.headers as any)?.Authorization || '';
-    if (authHeader.includes('admin') || authHeader.includes('jay')) {
-      return MOCK_ADMIN_USER as unknown as T;
-    }
-    return MOCK_MEMBER_USER as unknown as T;
-  }
-
-  if (path.startsWith('/api/admin/stats')) {
-    return MOCK_ADMIN_STATS as unknown as T;
-  }
-
-  if (path.includes('/adjust-points')) {
-    const delta = typeof body.points_delta === 'number' ? body.points_delta : 0;
-    MOCK_MEMBER_USER.points = Math.max(0, (MOCK_MEMBER_USER.points || 0) + delta);
-    MOCK_MEMBER_USER.points_ytd = Math.max(0, (MOCK_MEMBER_USER.points_ytd || 0) + delta);
-    if (MOCK_MEMBER_USER.points >= 20000) MOCK_MEMBER_USER.tier = 'Platinum';
-    else if (MOCK_MEMBER_USER.points >= 10000) MOCK_MEMBER_USER.tier = 'Gold';
-    else MOCK_MEMBER_USER.tier = 'Silver';
-    return {
-      message: 'Points adjusted successfully',
-      new_points: MOCK_MEMBER_USER.points,
-      tier: MOCK_MEMBER_USER.tier,
-    } as unknown as T;
-  }
-
-  if (path.startsWith('/api/admin/members/')) {
-    return { user: MOCK_MEMBER_USER, redemptions: [] } as unknown as T;
-  }
-
-  if (path.startsWith('/api/admin/members')) {
-    return [MOCK_MEMBER_USER, MOCK_ADMIN_USER] as unknown as T;
-  }
-
-  if (path.startsWith('/api/admin/rewards') || path.startsWith('/api/rewards')) {
-    return getStoredRewards() as unknown as T;
-  }
-
-  if (path === '/api/rewards/redeem') {
-    const storedRewards = getStoredRewards();
-    const reward = storedRewards.find((r) => r.id === body.reward_id) || storedRewards[0];
-    const qrToken = 'QR_REDEEM_' + Math.random().toString(36).substring(2, 8).toUpperCase();
-    const newRedemption: RewardRedemption = {
-      id: 'red_demo_' + Date.now(),
-      user_id: MOCK_MEMBER_USER.id,
-      user_name: MOCK_MEMBER_USER.name,
-      user_member_id: MOCK_MEMBER_USER.member_id,
-      reward_id: reward?.id || 'rew_1',
-      reward_title: reward?.title || 'Reward Perk',
-      points_cost: reward?.points_cost || 150,
-      redemption_type: reward?.redemption_type || 'qr',
-      discount_code: reward?.discount_code,
-      qr_code_token: reward?.redemption_type === 'qr' ? qrToken : undefined,
-      fulfilled: reward?.redemption_type === 'discount',
-      created_at: new Date().toISOString(),
-    };
-    const redemptions = getStoredRedemptions();
-    saveStoredRedemptions([newRedemption, ...redemptions]);
-
-    if (reward) {
-      const updatedCatalog = storedRewards.map((r) =>
-        r.id === reward.id ? { ...r, redeemed_count: (r.redeemed_count || 0) + 1 } : r
-      );
-      saveStoredRewards(updatedCatalog);
-    }
-
-    return {
-      redemption_id: newRedemption.id,
-      redemption_type: reward?.redemption_type || 'qr',
-      discount_code: reward?.discount_code,
-      qr_code_token: qrToken,
-      remaining_points: MOCK_MEMBER_USER.points,
-    } as unknown as T;
-  }
-
-  if (path.startsWith('/api/history')) {
-    return MOCK_TRANSACTIONS as unknown as T;
-  }
-
-  if (path === '/api/admin/log-visit') {
-    const targetId = (body.member_id || body.user_id || '').trim();
-    const cleanId = targetId.replace('QR_MEMBER_', '');
-
-    const scanCheck = checkMemberQrScanCooldown(cleanId || targetId);
-    if (!scanCheck.allowed) {
-      throw new Error(
-        `Duplicate QR Scan Blocked: Member was already checked in recently. Please wait ${scanCheck.remainingSeconds}s.`
-      );
-    }
-
-    let targetMember = MOCK_MEMBER_USER;
-    if (targetId && !targetId.includes('2445B5') && !targetId.includes('alex')) {
-      targetMember = {
-        id: 'usr_' + Date.now(),
-        email: `member_${cleanId.toLowerCase()}@club.com`,
-        name: `Scanned Member (${cleanId.slice(0, 10)})`,
-        role: 'member',
-        member_id: cleanId.startsWith('PG-') ? cleanId : `PG-${cleanId.slice(0, 6)}`,
-        tier: 'Silver',
-        points: 250,
-        points_ytd: 250,
-        qr_token: targetId,
-        created_at: new Date().toISOString(),
-      };
-    }
-
-    const visitPoints = typeof body.points === 'number' && body.points > 0 ? body.points : 100;
-    targetMember.points = (targetMember.points || 0) + visitPoints;
-    targetMember.points_ytd = (targetMember.points_ytd || 0) + visitPoints;
-    if (targetMember.points >= 20000) targetMember.tier = 'Platinum';
-    else if (targetMember.points >= 10000) targetMember.tier = 'Gold';
-    else targetMember.tier = 'Silver';
-
-    MOCK_ADMIN_STATS.visits_today += 1;
-    MOCK_ADMIN_STATS.points_issued_today += visitPoints;
-    MOCK_ADMIN_STATS.recent.unshift({
-      id: 'rec_' + Date.now(),
-      type: 'earn',
-      title: visitPoints >= 200 ? 'Quiet-Time 2× Range Visit Check-in' : 'Range Visit Check-in',
-      points: visitPoints,
-      member_name: targetMember.name,
-      member_id: targetMember.member_id,
-      created_at: new Date().toISOString(),
-    });
-
-    return {
-      message: 'Visit logged successfully',
-      user_id: targetMember.id,
-      member_name: targetMember.name,
-      member_id: targetMember.member_id,
-      new_points: targetMember.points,
-      points_awarded: visitPoints,
-      tier: targetMember.tier,
-    } as unknown as T;
-  }
-
-  if (path === '/api/admin/rewards/fulfill-qr') {
-    return {
-      message: 'Redemption fulfilled',
-      redemption: {
-        id: 'red_1',
-        user_id: MOCK_MEMBER_USER.id,
-        reward_id: 'rew_1',
-        reward_title: 'Bucket of Balls',
-        points_cost: 150,
-        redemption_type: 'qr',
-        fulfilled: true,
-        created_at: new Date().toISOString(),
-      },
-      member: MOCK_MEMBER_USER,
-    } as unknown as T;
-  }
-
-  if (path === '/api/admin/upload-image') {
-    return 'https://images.unsplash.com/photo-1535131749006-b7f58c99034b?crop=entropy&cs=srgb&fm=jpg&q=80' as unknown as T;
-  }
-
-  return MOCK_MEMBER_USER as unknown as T;
-}
-
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const url = `${API_BASE}${path}`;
-  try {
-    const res = await fetch(url, {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        ...options.headers,
-      },
-    }).catch(() => null);
-
-    if (!res) {
-      return getMockFallback<T>(path, options);
-    }
-
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.detail || data.message || 'API Request failed');
-    }
-    return data as T;
-  } catch (err: any) {
-    if (
-      err.message === 'Invalid Admin PIN' ||
-      err.message?.includes('Security Lockout') ||
-      err.message?.includes('Duplicate QR Scan') ||
-      err.message?.includes('suspended') ||
-      err.message === 'Invalid admin password' ||
-      err.message === 'Invalid verification code' ||
-      err.message === 'Invalid OTP code'
-    ) {
-      throw err;
-    }
-    // Fallback to seamless demo mode when backend server is offline/unreachable or fetch fails
-    try {
-      return getMockFallback<T>(path, options);
-    } catch {
-      return getMockFallback<T>(path, {});
-    }
-  }
-}
-
 export const api = {
-  async requestOtp(email: string, name?: string) {
-    return request<{ message: string; otp_sent: boolean }>('/api/auth/otp/request', {
-      method: 'POST',
-      body: JSON.stringify({ email, name }),
-    });
-  },
-
-  async verifyOtp(email: string, otp: string, name?: string) {
-    return request<{ token: string; user: User }>('/api/auth/otp/verify', {
-      method: 'POST',
-      body: JSON.stringify({ email, otp, name }),
-    });
-  },
-
-  async me(token: string) {
+  async me(_token: string) {
     const sbUser = await fetchCurrentUserFromSupabase();
     if (sbUser) return sbUser;
-    return request<User>('/api/auth/me', {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    throw new Error('Authentication required. Please sign in.');
   },
 
-  async rewards(token: string) {
+  async rewards(_token: string) {
     const localRewards = getStoredRewards().filter((r) => r.active);
     const sbPromise = fetchRewardsFromSupabase(true).then((sbRewards) => {
       if (sbRewards && sbRewards.length > 0) {
@@ -651,71 +349,58 @@ export const api = {
 
     if (localRewards.length > 0) {
       const fastTimeout = new Promise<Reward[] | null>((resolve) =>
-        setTimeout(() => resolve(null), 1200)
+        setTimeout(() => resolve(null), 1500)
       );
       const fastResult = await Promise.race([sbPromise, fastTimeout]);
       return fastResult || localRewards;
     }
 
     const sbRewards = await sbPromise;
-    if (sbRewards && sbRewards.length > 0) return sbRewards;
-    return request<Reward[]>('/api/rewards', {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    return sbRewards && sbRewards.length > 0 ? sbRewards : localRewards;
   },
 
-  async redeemReward(token: string, rewardId: string) {
+  async redeemReward(_token: string, rewardId: string) {
     const sbRedeem = await redeemRewardInSupabase(rewardId);
-    if (sbRedeem) {
-      const storedRewards = getStoredRewards();
-      const reward = storedRewards.find((r) => r.id === rewardId);
-      const sbUser = await fetchCurrentUserFromSupabase();
-      const newRedemption: RewardRedemption = {
-        id: sbRedeem.redemption_id,
-        user_id: sbUser?.id || 'usr_member',
-        user_name: sbUser?.name || 'Club Member',
-        user_member_id: sbUser?.member_id || 'PG-MEMBER',
-        reward_id: rewardId,
-        reward_title: reward?.title || 'Reward Item',
-        points_cost: reward?.points_cost || 150,
-        redemption_type: sbRedeem.redemption_type,
-        discount_code: sbRedeem.discount_code,
-        qr_code_token: sbRedeem.qr_code_token,
-        fulfilled: sbRedeem.redemption_type === 'discount',
-        created_at: new Date().toISOString(),
-      };
-      saveStoredRedemptions([newRedemption, ...getStoredRedemptions()]);
-      if (reward) {
-        saveStoredRewards(
-          storedRewards.map((r) =>
-            r.id === reward.id ? { ...r, redeemed_count: (r.redeemed_count || 0) + 1 } : r
-          )
-        );
-      }
-      sendRewardRedemptionEmail({
-        user_id: sbUser?.id,
-        to_email: sbUser?.email,
-        member_name: sbUser?.name,
-        member_id: sbUser?.member_id,
-        reward_title: reward?.title || 'Reward Item',
-        points_cost: reward?.points_cost || 150,
-        remaining_points: sbRedeem.remaining_points,
-        discount_code: sbRedeem.discount_code,
-        qr_code_token: sbRedeem.qr_code_token,
-      }).catch(() => {});
-      return sbRedeem;
+    if (!sbRedeem) {
+      throw new Error('Unable to redeem reward right now. Please check your connection and try again.');
     }
-    return request<{
-      redemption_id: string;
-      redemption_type: 'qr' | 'discount';
-      discount_code?: string;
-      qr_code_token?: string;
-      remaining_points: number;
-    }>('/api/rewards/redeem', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ reward_id: rewardId }),
-    });
+    const storedRewards = getStoredRewards();
+    const reward = storedRewards.find((r) => r.id === rewardId);
+    const sbUser = await fetchCurrentUserFromSupabase();
+    const newRedemption: RewardRedemption = {
+      id: sbRedeem.redemption_id,
+      user_id: sbUser?.id || '',
+      user_name: sbUser?.name || 'Club Member',
+      user_member_id: sbUser?.member_id || 'PG-MEMBER',
+      reward_id: rewardId,
+      reward_title: reward?.title || 'Reward Item',
+      points_cost: reward?.points_cost || 150,
+      redemption_type: sbRedeem.redemption_type,
+      discount_code: sbRedeem.discount_code,
+      qr_code_token: sbRedeem.qr_code_token,
+      fulfilled: sbRedeem.redemption_type === 'discount',
+      created_at: new Date().toISOString(),
+    };
+    saveStoredRedemptions([newRedemption, ...getStoredRedemptions()]);
+    if (reward) {
+      saveStoredRewards(
+        storedRewards.map((r) =>
+          r.id === reward.id ? { ...r, redeemed_count: (r.redeemed_count || 0) + 1 } : r
+        )
+      );
+    }
+    sendRewardRedemptionEmail({
+      user_id: sbUser?.id,
+      to_email: sbUser?.email,
+      member_name: sbUser?.name,
+      member_id: sbUser?.member_id,
+      reward_title: reward?.title || 'Reward Item',
+      points_cost: reward?.points_cost || 150,
+      remaining_points: sbRedeem.remaining_points,
+      discount_code: sbRedeem.discount_code,
+      qr_code_token: sbRedeem.qr_code_token,
+    }).catch(() => {});
+    return sbRedeem;
   },
 
   async history(_token: string) {
@@ -726,11 +411,10 @@ export const api = {
       return sbTxns;
     });
     const fastTimeout = new Promise<Transaction[] | null>((resolve) =>
-      setTimeout(() => resolve(null), 2000)
+      setTimeout(() => resolve(null), 2500)
     );
     const sbTxns = await Promise.race([sbPromise, fastTimeout]);
-    if (sbTxns !== null) return sbTxns;
-    return MOCK_TRANSACTIONS;
+    return sbTxns !== null ? sbTxns : [];
   },
 
   async transactions(token: string) {
@@ -739,158 +423,106 @@ export const api = {
 };
 
 export const adminApi = {
-  async login(pin: string) {
-    return request<{ admin_token: string }>('/api/admin/login', {
-      method: 'POST',
-      body: JSON.stringify({ pin }),
-    });
+  async me(_adminToken: string) {
+    const sbUser = await fetchCurrentUserFromSupabase();
+    if (!sbUser || sbUser.role !== 'admin') {
+      throw new Error('Administrator authentication required.');
+    }
+    return { ok: true, role: sbUser.role, email: sbUser.email };
   },
 
-  async me(adminToken: string) {
-    return request<{ ok: boolean; role: string }>('/api/admin/me', {
-      headers: { Authorization: `Bearer ${adminToken}` },
-    });
+  async logout(_adminToken: string) {
+    return { ok: true };
   },
 
-  async logout(adminToken: string) {
-    return request<{ ok: boolean }>('/api/admin/logout', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
-    });
-  },
-
-  async stats(adminToken: string) {
+  async stats(_adminToken: string) {
     const fastTimeout = new Promise<AdminStats | null>((resolve) =>
-      setTimeout(() => resolve(null), 1500)
+      setTimeout(() => resolve(null), 2500)
     );
     const sbStats = await Promise.race([fetchAdminStatsFromSupabase(), fastTimeout]);
-    if (sbStats) {
-      return sbStats;
-    }
-    return request<AdminStats>('/api/admin/stats', {
-      headers: { Authorization: `Bearer ${adminToken}` },
-    });
+    return sbStats || EMPTY_ADMIN_STATS;
   },
 
-  async listMembers(adminToken: string, query?: string) {
+  async listMembers(_adminToken: string, query?: string) {
     const fastTimeout = new Promise<User[] | null>((resolve) =>
-      setTimeout(() => resolve(null), 1500)
+      setTimeout(() => resolve(null), 2500)
     );
     const sbMembers = await Promise.race([fetchAllMembersFromSupabase(query), fastTimeout]);
-    if (sbMembers && sbMembers.length > 0) return sbMembers;
-    const q = query ? `?q=${encodeURIComponent(query)}` : '';
-    return request<User[]>(`/api/admin/members${q}`, {
-      headers: { Authorization: `Bearer ${adminToken}` },
-    });
+    return sbMembers || [];
   },
 
-  async getMember(adminToken: string, userId: string) {
-    return request<User>(`/api/admin/members/${userId}`, {
-      headers: { Authorization: `Bearer ${adminToken}` },
-    });
+  async getMember(_adminToken: string, userId: string) {
+    const profile = await fetchProfileFromSupabase(userId);
+    if (!profile) throw new Error('Member not found.');
+    return profile;
   },
 
-  async getMemberDetail(adminToken: string, userId: string) {
-    return request<{ user: User; redemptions: RewardRedemption[] }>(`/api/admin/members/${userId}`, {
-      headers: { Authorization: `Bearer ${adminToken}` },
-    });
+  async getMemberDetail(_adminToken: string, userId: string) {
+    const [profile, allRedemptions] = await Promise.all([
+      fetchProfileFromSupabase(userId),
+      fetchAllRedemptionsFromSupabase(),
+    ]);
+    if (!profile) throw new Error('Member not found.');
+    const redemptions = (allRedemptions || []).filter((r) => r.user_id === userId);
+    return { user: profile, redemptions };
   },
 
-  async updateMember(adminToken: string, userId: string, updates: Partial<User>) {
-    return request<User>(`/api/admin/members/${userId}`, {
-      method: 'PATCH',
-      headers: { Authorization: `Bearer ${adminToken}` },
-      body: JSON.stringify(updates),
-    });
+  async updateMember(_adminToken: string, userId: string, updates: Partial<User>) {
+    const existing = await fetchProfileFromSupabase(userId);
+    if (!existing) throw new Error('Member not found.');
+    const merged: User = { ...existing, ...updates };
+    await syncProfileAndUsersTables(merged);
+    return merged;
   },
 
-  async logVisit(adminToken: string, memberId: string, pointsToAward = 100) {
-    try {
-      const sbRes = await logVisitInSupabaseOrStore(memberId, pointsToAward);
-      if (sbRes && sbRes.ok) {
-        return { ...sbRes, points_awarded: pointsToAward };
-      }
-    } catch (err: any) {
-      if (err?.message?.includes('Duplicate QR Scan') || err?.message?.includes('suspended')) {
-        throw err;
-      }
+  async logVisit(_adminToken: string, memberId: string, pointsToAward = 100) {
+    const sbRes = await logVisitInSupabaseOrStore(memberId, pointsToAward);
+    if (sbRes && sbRes.ok) {
+      return { ...sbRes, points_awarded: pointsToAward };
     }
-
-    return request<{ message: string; user_id: string; member_name: string; member_id: string; new_points: number; points_awarded?: number }>(
-      '/api/admin/log-visit',
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${adminToken}` },
-        body: JSON.stringify({ member_id: memberId, points: pointsToAward }),
-      }
-    );
+    throw new Error(`Member "${memberId}" could not be found. Please verify the member QR pass or Member ID.`);
   },
 
   async creditPoints(adminToken: string, memberId: string, points: number) {
     return this.adjustPoints(adminToken, memberId, points, 'Manual staff credit');
   },
 
-  async adjustPoints(adminToken: string, userId: string, pointsDelta: number, reason: string) {
-    try {
-      const sbRes = await adjustMemberPointsInSupabase(userId, pointsDelta, reason);
-      if (sbRes && sbRes.ok) {
-        return { message: 'Points adjusted in database', new_points: sbRes.new_points, tier: sbRes.tier };
-      }
-    } catch { /* ignore fallback */ }
-
-    return request<{ message: string; new_points: number; tier: string }>(
-      `/api/admin/members/${userId}/adjust-points`,
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${adminToken}` },
-        body: JSON.stringify({ points_delta: pointsDelta, reason }),
-      }
-    );
+  async adjustPoints(_adminToken: string, userId: string, pointsDelta: number, reason: string) {
+    const sbRes = await adjustMemberPointsInSupabase(userId, pointsDelta, reason);
+    if (sbRes && sbRes.ok) {
+      return { message: 'Points adjusted in database', new_points: sbRes.new_points, tier: sbRes.tier };
+    }
+    throw new Error('Failed to update member points in database. Please verify admin permissions and try again.');
   },
 
   async verifyRedemption(adminToken: string, qrToken: string) {
-    return request<{ ok: boolean; message: string }>(`/api/admin/rewards/fulfill-qr`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
-      body: JSON.stringify({ qr_code_token: qrToken }),
-    });
+    const res = await this.fulfillRewardQr(adminToken, qrToken);
+    return { ok: true, message: res.message };
   },
 
-  async listRewards(adminToken: string) {
+  async listRewards(_adminToken: string) {
     const localRewards = getStoredRewards();
     const sbPromise = fetchRewardsFromSupabase(false).then((sbRewards) => {
       if (sbRewards && sbRewards.length > 0) {
         const localMap = new Map(localRewards.map((r) => [r.id, r]));
         const merged = sbRewards.map((r) => ({ ...localMap.get(r.id), ...r }));
-        const sbIds = new Set(sbRewards.map((r) => r.id));
-        for (const lr of localRewards) {
-          if (!sbIds.has(lr.id) && !lr.id.startsWith('rew_')) merged.push(lr);
-        }
         saveStoredRewards(merged);
         return merged;
       }
       return null;
     });
 
-    if (localRewards.length > 0) {
-      const fastTimeout = new Promise<Reward[] | null>((resolve) =>
-        setTimeout(() => resolve(null), 1200)
-      );
-      const fastResult = await Promise.race([sbPromise, fastTimeout]);
-      return fastResult || localRewards;
-    }
-
-    const sbRewards = await sbPromise;
-    if (sbRewards && sbRewards.length > 0) return sbRewards;
-    return request<Reward[]>('/api/admin/rewards', {
-      headers: { Authorization: `Bearer ${adminToken}` },
-    });
+    const fastTimeout = new Promise<Reward[] | null>((resolve) =>
+      setTimeout(() => resolve(null), 2000)
+    );
+    const fastResult = await Promise.race([sbPromise, fastTimeout]);
+    return fastResult || localRewards;
   },
 
   async createReward(_adminToken: string, reward: Omit<Reward, 'id'>) {
     const tempReward: Reward = {
       ...reward,
-      id: 'rew_' + Date.now(),
+      id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'rew_' + Date.now(),
       redeemed_count: reward.redeemed_count ?? 0,
     };
     const savedRemote = await saveRewardToSupabase(tempReward);
@@ -928,7 +560,7 @@ export const adminApi = {
   async listRedemptions(_adminToken: string) {
     const localList = getStoredRedemptions();
     const fastTimeout = new Promise<any[] | null>((resolve) =>
-      setTimeout(() => resolve(null), 1500)
+      setTimeout(() => resolve(null), 2000)
     );
     const remoteList = await Promise.race([fetchAllRedemptionsFromSupabase(), fastTimeout]);
     if (remoteList && remoteList.length > 0) {
@@ -953,22 +585,18 @@ export const adminApi = {
     return localList;
   },
 
-  async fulfillRewardQr(adminToken: string, qrToken: string) {
-    try {
-      const sbRes = await fulfillRewardQrInSupabase(qrToken);
-      if (sbRes) {
-        const localRedemptions = getStoredRedemptions();
-        saveStoredRedemptions(
-          localRedemptions.map((r) =>
-            r.id === sbRes.redemption.id || (r.qr_code_token || '').toUpperCase() === qrToken.trim().toUpperCase()
-              ? { ...r, fulfilled: true, fulfilled_at: new Date().toISOString() }
-              : r
-          )
-        );
-        return sbRes;
-      }
-    } catch (err: any) {
-      if (err.message?.includes('already been fulfilled')) throw err;
+  async fulfillRewardQr(_adminToken: string, qrToken: string) {
+    const sbRes = await fulfillRewardQrInSupabase(qrToken);
+    if (sbRes) {
+      const localRedemptions = getStoredRedemptions();
+      saveStoredRedemptions(
+        localRedemptions.map((r) =>
+          r.id === sbRes.redemption.id || (r.qr_code_token || '').toUpperCase() === qrToken.trim().toUpperCase()
+            ? { ...r, fulfilled: true, fulfilled_at: new Date().toISOString() }
+            : r
+        )
+      );
+      return sbRes;
     }
 
     const cleanToken = (qrToken || '').trim().toUpperCase();
@@ -993,30 +621,30 @@ export const adminApi = {
       saveStoredRedemptions(
         localRedemptions.map((r) => (r.id === localMatch.id ? updatedMatch : r))
       );
+      const member = await fetchProfileFromSupabase(localMatch.user_id);
       return {
         message: 'Redemption fulfilled',
         redemption: updatedMatch,
-        member: {
-          ...MOCK_MEMBER_USER,
+        member: member || {
           id: localMatch.user_id,
+          email: '',
           name: localMatch.user_name || 'Club Member',
+          role: 'member' as const,
           member_id: localMatch.user_member_id || 'PG-MEMBER',
+          tier: 'Silver' as const,
+          points: 0,
+          points_ytd: 0,
+          qr_token: '',
+          created_at: new Date().toISOString(),
         },
       };
     }
 
-    return request<{ message: string; redemption: RewardRedemption; member: User }>(
-      '/api/admin/rewards/fulfill-qr',
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${adminToken}` },
-        body: JSON.stringify({ qr_code_token: qrToken }),
-      }
-    );
+    throw new Error(`Voucher code "${cleanToken}" was not found or is invalid.`);
   },
 
-  async fulfillRedemption(adminToken: string, redemptionId: string) {
-    await fulfillRedemptionByIdInSupabase(redemptionId);
+  async fulfillRedemption(_adminToken: string, redemptionId: string) {
+    const ok = await fulfillRedemptionByIdInSupabase(redemptionId);
     const localRedemptions = getStoredRedemptions();
     let updatedItem: RewardRedemption | null = null;
     const updated = localRedemptions.map((r) => {
@@ -1030,44 +658,22 @@ export const adminApi = {
       saveStoredRedemptions(updated);
       return { message: 'Redemption fulfilled', redemption: updatedItem };
     }
-    return request<{ message: string; redemption: RewardRedemption }>(
-      `/api/admin/rewards/redemptions/${redemptionId}/fulfill`,
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${adminToken}` },
-      }
-    );
-  },
-
-  async uploadRewardImage(adminToken: string, fileUri: string) {
-    try {
-      const formData = new FormData();
-      const filename = fileUri.split('/').pop() || 'upload.jpg';
-      const match = /\.(\w+)$/.exec(filename);
-      const type = match ? `image/${match[1]}` : `image/jpeg`;
-
-      formData.append('file', {
-        uri: fileUri,
-        name: filename,
-        type,
-      } as any);
-
-      const res = await fetch(`${API_BASE}/api/admin/upload-image`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${adminToken}`,
+    if (ok) {
+      return {
+        message: 'Redemption fulfilled',
+        redemption: {
+          id: redemptionId,
+          user_id: '',
+          reward_id: '',
+          reward_title: 'Reward Voucher',
+          points_cost: 0,
+          redemption_type: 'qr',
+          fulfilled: true,
+          created_at: new Date().toISOString(),
+          fulfilled_at: new Date().toISOString(),
         },
-        body: formData,
-      }).catch(() => null);
-
-      if (!res || !res.ok) {
-        return 'https://images.unsplash.com/photo-1535131749006-b7f58c99034b?crop=entropy&cs=srgb&fm=jpg&q=80';
-      }
-
-      const data = await res.json().catch(() => ({}));
-      return (data.url as string) || 'https://images.unsplash.com/photo-1535131749006-b7f58c99034b?crop=entropy&cs=srgb&fm=jpg&q=80';
-    } catch {
-      return 'https://images.unsplash.com/photo-1535131749006-b7f58c99034b?crop=entropy&cs=srgb&fm=jpg&q=80';
+      };
     }
+    throw new Error('Redemption voucher not found.');
   },
 };

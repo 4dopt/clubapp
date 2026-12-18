@@ -38,6 +38,7 @@ import {
   recordRedemptionInJourney,
   registerPendingReferral,
   setChosenRewardId,
+  syncReferralsFromSupabase,
   FriendReferral,
 } from '../loyaltyJourneyStore';
 
@@ -75,6 +76,9 @@ export function GolfJourney() {
   const loadLiveData = useCallback(async () => {
     if (!user) return;
     setReferrals(getStoredReferralRegistry());
+    syncReferralsFromSupabase()
+      .then((syncedRefs) => setReferrals(syncedRefs))
+      .catch(() => {});
     const localMine = getStoredBookings().filter(
       (b) => b.user_id === user.id || b.user_member_id === user.member_id
     );
@@ -807,7 +811,7 @@ export function GolfJourney() {
             </span>
           </div>
           <Link
-            to="/history"
+            to="/profile"
             style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--brand-green)', textDecoration: 'none' }}
           >
             View All →
@@ -942,10 +946,16 @@ export function GolfJourney() {
           </span>
           <button
             type="button"
-            onClick={() => {
-              navigator.clipboard?.writeText(referralCode);
-              setCopiedReferral(true);
-              setTimeout(() => setCopiedReferral(false), 2000);
+            onClick={async () => {
+              try {
+                if (navigator.clipboard?.writeText) {
+                  await navigator.clipboard.writeText(referralCode);
+                  setCopiedReferral(true);
+                  setTimeout(() => setCopiedReferral(false), 2000);
+                }
+              } catch {
+                /* ignore clipboard restriction */
+              }
             }}
             style={{
               background: '#ffffff',

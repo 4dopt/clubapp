@@ -495,7 +495,7 @@ export function FoodUpsellStep({
               fontSize: '0.92rem',
             }}
           >
-            <span style={{ color: 'var(--text-primary)', fontWeight: 800 }}>Total Booking Amount:</span>
+            <span style={{ color: 'var(--text-primary)', fontWeight: 800 }}>Pay on Arrival at Reception:</span>
             <span style={{ color: accentColor, fontWeight: 900 }}>£{grandTotal.toFixed(2)}</span>
           </div>
         </div>
@@ -522,8 +522,8 @@ export function FoodUpsellStep({
           >
             <ShoppingBag size={17} />
             {totalItemsCount > 0
-              ? `Add Pre-Order & Confirm (£${grandTotal.toFixed(2)})`
-              : `Confirm Booking (£${grandTotal.toFixed(2)})`}
+              ? `Reserve & Pay at Reception (£${grandTotal.toFixed(2)})`
+              : `Reserve & Pay at Reception (£${grandTotal.toFixed(2)})`}
           </button>
 
           <button

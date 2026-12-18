@@ -28,6 +28,7 @@ import {
   runSecuritySelfTestSimulation,
   SecurityAuditEvent,
   sanitizeCsvCell,
+  syncSecurityAuditLogsFromSupabase,
 } from '../utils/securityGuard';
 
 type AnalyticsTab = 'payments' | 'overview' | 'traffic' | 'activities' | 'members' | 'security';
@@ -67,12 +68,14 @@ export function AdminAnalytics() {
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [res, synced] = await Promise.all([
-          adminApi.stats(token || 'demo-admin-token'),
+        const [res, synced, remoteAudit] = await Promise.all([
+          adminApi.stats(token || ''),
           syncBookingsFromSupabase(),
+          syncSecurityAuditLogsFromSupabase(),
         ]);
         setStats(res);
         setBookings(synced);
+        if (remoteAudit.length > 0) setAuditLogs(remoteAudit);
       } catch (err) {
         console.error('Failed to load analytics:', err);
         setBookings(getStoredBookings());
@@ -409,7 +412,7 @@ export function AdminAnalytics() {
     <div class="center">
       <div style="font-size:1.25em;font-weight:900;letter-spacing:0.03em;">PLAYGOLF NORTHWICK PARK</div>
       <div style="font-size:0.95em;font-weight:700;">END-OF-DAY Z-READ &amp; TILL REPORT</div>
-      <div style="font-size:0.85em;">Watford Rd, Harrow HA1 34 • Club POS</div>
+      <div style="font-size:0.85em;">280 Watford Rd, Harrow HA1 3TZ • Club POS</div>
     </div>
 
     <div class="divider-solid"></div>
@@ -525,7 +528,7 @@ export function AdminAnalytics() {
       ...dailyTrends.map((d) => ['Daily Visits', d.day, `${d.visits} visits`, `${d.bookings} bookings`]),
       ...activitySummary.map((a) => ['Activities', a.name, `${a.count} bookings`, `£${a.revenue.toFixed(2)}`]),
     ];
-    const csv = rows.map((r) => r.map((v) => `"${v}"`).join(',')).join('\n');
+    const csv = rows.map((r) => r.map((v) => `"${sanitizeCsvCell(v).replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -2067,7 +2070,7 @@ export function AdminAnalytics() {
                       PLAYGOLF NORTHWICK PARK
                     </div>
                     <div style={{ fontWeight: 800, fontSize: '0.92em' }}>END-OF-DAY Z-READ &amp; TILL REPORT</div>
-                    <div style={{ fontSize: '0.82em', color: '#333' }}>Watford Rd, Harrow HA1 34 • Club POS</div>
+                    <div style={{ fontSize: '0.82em', color: '#333' }}>280 Watford Rd, Harrow HA1 3TZ • Club POS</div>
                   </div>
 
                   <div style={{ borderTop: '2px solid #000', margin: '8px 0' }} />

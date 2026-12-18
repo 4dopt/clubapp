@@ -6,7 +6,9 @@ export type ClubEmailType =
   | 'booking_confirmation'
   | 'booking_cancelled'
   | 'reward_redemption'
-  | 'welcome_member';
+  | 'welcome_member'
+  | 'support_inquiry'
+  | 'tier_upgrade_request';
 
 interface InvokeEmailParams {
   type: ClubEmailType;
@@ -132,6 +134,51 @@ export function sendWelcomeMemberEmail(params: {
       member_id: params.member_id,
       tier: params.tier || 'Silver',
       points: params.points ?? 250,
+    },
+  });
+}
+
+export function sendSupportInquiryEmail(params: {
+  reference_code: string;
+  member_name: string;
+  member_id?: string;
+  sender_email: string;
+  topic: string;
+  message: string;
+}): Promise<boolean> {
+  return invokeClubEmail({
+    type: 'support_inquiry',
+    to_email: 'help@contact.playgolfapp.co.uk',
+    data: {
+      reference_code: params.reference_code,
+      member_name: params.member_name,
+      member_id: params.member_id,
+      sender_email: params.sender_email,
+      topic: params.topic,
+      message: params.message,
+    },
+  });
+}
+
+export function sendTierUpgradeRequestEmail(params: {
+  user_id: string;
+  to_email: string;
+  member_name: string;
+  member_id: string;
+  reference_code: string;
+  requested_tier: string;
+  price_gbp: number;
+}): Promise<boolean> {
+  return invokeClubEmail({
+    type: 'tier_upgrade_request',
+    user_id: params.user_id,
+    to_email: params.to_email,
+    data: {
+      member_name: params.member_name,
+      member_id: params.member_id,
+      reference_code: params.reference_code,
+      requested_tier: params.requested_tier,
+      price_gbp: params.price_gbp,
     },
   });
 }

@@ -7,7 +7,8 @@ import { OfferOfTheDaySection } from '../components/OfferOfTheDaySection';
 import { OffersSlider } from '../components/OffersSlider';
 import { QrModal } from '../components/QrModal';
 import { BookingPassModal } from '../components/BookingPassModal';
-import { BookingItem, getStoredBookings } from '../bookingsStore';
+import { BookingItem, getStoredBookings, syncBookingsFromSupabase } from '../bookingsStore';
+import { syncDailyOffersFromSupabase, syncDailyClaimsFromSupabase } from '../dailyOffersStore';
 import { api, Transaction } from '../api';
 import { getChosenRewardProgress, getVisitPointsRate } from '../loyaltyJourneyStore';
 
@@ -16,10 +17,17 @@ export function Dashboard() {
   const [showQrModal, setShowQrModal] = useState(false);
   const [selectedBookingPass, setSelectedBookingPass] = useState<BookingItem | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [, setLoading] = useState(true);
+  const [bookings, setBookings] = useState<BookingItem[]>(() => getStoredBookings());
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     refresh().catch(() => {});
+    syncBookingsFromSupabase()
+      .then((synced) => setBookings(synced))
+      .catch(() => {});
+    syncDailyOffersFromSupabase().catch(() => {});
+    syncDailyClaimsFromSupabase().catch(() => {});
+
     if (token) {
       api.history(token)
         .then(setTransactions)
@@ -34,8 +42,13 @@ export function Dashboard() {
         api.history(token).then(setTransactions).catch(() => {});
       }
     };
+    const onBookingsUpdate = () => setBookings(getStoredBookings());
     window.addEventListener('playgolf-profile-synced', onProfileUpdate);
-    return () => window.removeEventListener('playgolf-profile-synced', onProfileUpdate);
+    window.addEventListener('playgolf-bookings-updated', onBookingsUpdate);
+    return () => {
+      window.removeEventListener('playgolf-profile-synced', onProfileUpdate);
+      window.removeEventListener('playgolf-bookings-updated', onBookingsUpdate);
+    };
   }, [token, refresh]);
 
   if (!user) return null;
@@ -351,7 +364,6 @@ export function Dashboard() {
 
       {/* Upcoming Reservation Card */}
       {(() => {
-        const bookings = getStoredBookings();
         const upcoming = bookings.find(
           (b) => (b.user_id === user.id || b.user_member_id === user.member_id) && b.status === 'confirmed'
         );
@@ -478,7 +490,11 @@ export function Dashboard() {
             boxShadow: 'var(--shadow-sm)',
           }}
         >
-          {transactions.length === 0 ? (
+          {loading && transactions.length === 0 ? (
+            <div style={{ padding: '26px 16px', textAlign: 'center', color: 'var(--slate-grey)', fontSize: '0.84rem' }}>
+              Loading recent club activity...
+            </div>
+          ) : transactions.length === 0 ? (
             <div style={{ padding: '26px 16px', textAlign: 'center', color: 'var(--slate-grey)', fontSize: '0.84rem' }}>
               No transactions recorded yet. Visit the driving range to earn your first points!
             </div>

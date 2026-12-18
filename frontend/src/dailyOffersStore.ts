@@ -1,4 +1,6 @@
 import { User, getStoredRedemptions, saveStoredRedemptions, RewardRedemption } from './api';
+import { supabase } from './supabase';
+import { secureRandomHex } from './supabaseService';
 import { computeQrSignature, verifyQrSignature } from './utils/securityGuard';
 
 export type DayOfWeekKey =
@@ -60,7 +62,7 @@ export const DEFAULT_DAILY_OFFERS: DailyOffer[] = [
     title: 'Monday Mornings Off-Peak',
     subtitle: 'Early Bird Driving Range Special',
     dealBadge: '50% OFF RANGE BAYS',
-    timeWindow: '08:00 – 12:00',
+    timeWindow: '09:00 – 12:00',
     description:
       'Start your week strong with half-price 100-ball TrackMan range buckets and 50% off off-peak bay hire every Monday morning.',
     promoCode: 'MONOFFPEAK',
@@ -70,7 +72,7 @@ export const DEFAULT_DAILY_OFFERS: DailyOffer[] = [
     accentColor: '#10b981',
     badgeGradient: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
     active: true,
-    terms: 'Valid Mondays between 08:00 and 12:00. Show QR pass at reception or apply code when booking.',
+    terms: 'Valid Mondays between 09:00 and 12:00. Show QR pass at reception or apply code when booking.',
   },
   {
     dayKey: 'tuesday',
@@ -225,6 +227,152 @@ export function saveDailyOffers(offers: DailyOffer[]): void {
   } catch {
     /* ignore */
   }
+  pushDailyOffersToSupabase(offers).catch(() => {});
+}
+
+async function pushDailyOffersToSupabase(offers: DailyOffer[]): Promise<void> {
+  try {
+    const rows = offers.map((o) => ({
+      id: `daily_${o.dayKey}`,
+      day_of_week: o.jsDayIndex,
+      day_label: o.dayName,
+      badge: o.dealBadge,
+      title: o.title,
+      subtitle: o.subtitle,
+      description: o.description,
+      perk_highlight: JSON.stringify({
+        bookingPath: o.bookingPath,
+        bookingLabel: o.bookingLabel,
+        badgeGradient: o.badgeGradient,
+        terms: o.terms,
+      }),
+      discount_code: o.promoCode || null,
+      redemption_type: 'qr',
+      bonus_points: 0,
+      valid_hours: o.timeWindow,
+      image_url: o.imageUrl,
+      accent_color: o.accentColor,
+      active: o.active !== false,
+      updated_at: new Date().toISOString(),
+    }));
+    await supabase.from('daily_offers').upsert(rows, { onConflict: 'day_of_week' });
+  } catch {
+    /* ignore if migration not yet applied */
+  }
+}
+
+export async function syncDailyOffersFromSupabase(): Promise<DailyOffer[]> {
+  try {
+    const { data, error } = await supabase
+      .from('daily_offers')
+      .select('*')
+      .order('day_of_week', { ascending: true });
+    if (!error && Array.isArray(data) && data.length > 0) {
+      const byDay = new Map<number, any>(data.map((r: any) => [Number(r.day_of_week), r]));
+      const merged = DEFAULT_DAILY_OFFERS.map((def) => {
+        const rem = byDay.get(def.jsDayIndex);
+        if (!rem) return def;
+        let extra: Record<string, any> = {};
+        try {
+          if (rem.perk_highlight && String(rem.perk_highlight).startsWith('{')) {
+            extra = JSON.parse(rem.perk_highlight);
+          }
+        } catch {
+          extra = {};
+        }
+        return {
+          ...def,
+          title: rem.title || def.title,
+          subtitle: rem.subtitle || def.subtitle,
+          dealBadge: rem.badge || def.dealBadge,
+          timeWindow: rem.valid_hours || def.timeWindow,
+          description: rem.description || def.description,
+          promoCode: rem.discount_code || def.promoCode,
+          bookingPath: extra.bookingPath || def.bookingPath,
+          bookingLabel: extra.bookingLabel || def.bookingLabel,
+          imageUrl: rem.image_url || def.imageUrl,
+          accentColor: rem.accent_color || def.accentColor,
+          badgeGradient: extra.badgeGradient || def.badgeGradient,
+          active: rem.active !== false,
+          terms: extra.terms || def.terms,
+        };
+      });
+      localStorage.setItem(DAILY_OFFERS_STORAGE_KEY, JSON.stringify(merged));
+      emitOffersUpdate();
+      return merged;
+    }
+  } catch {
+    /* ignore */
+  }
+  return getDailyOffers();
+}
+
+export async function syncDailyClaimsFromSupabase(): Promise<DailyOfferClaim[]> {
+  try {
+    const { data, error } = await supabase
+      .from('daily_offer_claims')
+      .select('*')
+      .order('claimed_at', { ascending: false })
+      .limit(200);
+    if (!error && Array.isArray(data) && data.length > 0) {
+      const offers = getDailyOffers();
+      const mapped: DailyOfferClaim[] = data.map((row: any) => {
+        const offer = offers.find((o) => o.jsDayIndex === Number(row.day_of_week)) || offers[0];
+        return {
+          id: String(row.id),
+          pass_code: row.pass_code,
+          day_key: offer.dayKey,
+          day_name: offer.dayName,
+          offer_title: row.offer_title || offer.title,
+          deal_badge: offer.dealBadge,
+          promo_code: offer.promoCode,
+          time_window: offer.timeWindow,
+          user_id: row.user_id,
+          user_name: row.user_name || 'Club Member',
+          user_member_id: row.user_member_id || 'PG-MEMBER',
+          claimed_date: String(row.claim_date || '').slice(0, 10),
+          created_at: row.claimed_at || new Date().toISOString(),
+          fulfilled: Boolean(row.fulfilled),
+        };
+      });
+      saveStoredDailyClaims(mapped);
+      return mapped;
+    }
+  } catch {
+    /* ignore */
+  }
+  return getStoredDailyClaims();
+}
+
+export async function markDailyOfferClaimFulfilledInSupabase(passCode: string): Promise<boolean> {
+  try {
+    const clean = (passCode || '').trim().toUpperCase();
+    const { data, error } = await supabase
+      .from('daily_offer_claims')
+      .select('id, fulfilled')
+      .eq('pass_code', clean)
+      .maybeSingle();
+    if (!error && data) {
+      if (data.fulfilled) {
+        throw new Error('This Daily Offer QR pass has already been redeemed at reception today.');
+      }
+      await supabase
+        .from('daily_offer_claims')
+        .update({ fulfilled: true, fulfilled_at: new Date().toISOString() })
+        .eq('id', data.id);
+      return true;
+    }
+  } catch (err: any) {
+    if (err?.message?.includes('already been redeemed')) throw err;
+  }
+  return false;
+}
+
+// Kick off non-blocking background sync on load
+if (typeof window !== 'undefined') {
+  setTimeout(() => {
+    syncDailyOffersFromSupabase().catch(() => {});
+  }, 300);
 }
 
 export function updateDailyOffer(dayKey: DayOfWeekKey, updates: Partial<DailyOffer>): DailyOffer[] {
@@ -280,11 +428,14 @@ export function claimDailyOfferPass(offer: DailyOffer, user: User): DailyOfferCl
   if (existing) return existing;
 
   const today = getTodayDateStr();
-  const shortRand = Math.random().toString(36).substring(2, 6).toUpperCase();
+  const shortRand = secureRandomHex(3);
   const passCode = `QR_DAILY_${offer.shortDay.toUpperCase()}_${shortRand}`;
 
+  const claimId =
+    typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `do_claim_${Date.now()}`;
+
   const newClaim: DailyOfferClaim = {
-    id: `do_claim_${Date.now()}`,
+    id: claimId,
     pass_code: passCode,
     day_key: offer.dayKey,
     day_name: offer.dayName,
@@ -302,6 +453,24 @@ export function claimDailyOfferPass(offer: DailyOffer, user: User): DailyOfferCl
 
   const currentClaims = getStoredDailyClaims();
   saveStoredDailyClaims([newClaim, ...currentClaims]);
+
+  // Persist claim to Supabase daily_offer_claims for cross-device reception verification
+  supabase
+    .from('daily_offer_claims')
+    .insert({
+      id: newClaim.id,
+      offer_id: `daily_${offer.dayKey}`,
+      offer_title: offer.title,
+      day_of_week: offer.jsDayIndex,
+      user_id: user.id,
+      user_name: newClaim.user_name,
+      user_member_id: newClaim.user_member_id,
+      claim_date: today,
+      pass_code: passCode,
+      fulfilled: false,
+      claimed_at: newClaim.created_at,
+    })
+    .then(() => {});
 
   // Also register in redemptions list so reception staff can see & verify it in Voucher Desk & QR Scanner
   const currentRedemptions = getStoredRedemptions();

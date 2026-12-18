@@ -1,6 +1,7 @@
 import { Reward, getStoredRewards } from './api';
 import { getStoredBookings } from './bookingsStore';
-import { adjustMemberPointsInSupabase } from './supabaseService';
+import { supabase } from './supabase';
+import { adjustMemberPointsInSupabase, getCachedUser } from './supabaseService';
 
 export interface GolfChallenge {
   id: string;
@@ -131,15 +132,9 @@ export function isNaturalQuietTimeWindow(now = new Date()): boolean {
 }
 
 export function getMemberReferralCode(user?: { name?: string; member_id?: string } | null): string {
-  if (!user) return 'PG-MEMBER';
-  const cleanMemberId = (user.member_id || 'PG2445').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-  const firstName = (user.name || 'GOLF')
-    .trim()
-    .split(/\s+/)[0]
-    .replace(/[^A-Z]/gi, '')
-    .toUpperCase()
-    .slice(0, 6);
-  return `PG-${firstName || 'GOLF'}-${cleanMemberId.slice(-4)}`;
+  if (!user) return 'PGREF-MEMBER';
+  const cleanSuffix = (user.member_id || 'MEMBER').replace(/^PG-?/i, '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+  return `PGREF-${cleanSuffix || 'MEMBER'}`;
 }
 
 export function getStoredReferralRegistry(): FriendReferral[] {
@@ -403,10 +398,8 @@ export async function recordVerifiedReceptionVisit(
   const cleanKey = (memberIdentifier || '').trim().toUpperCase();
   const rate = getVisitPointsRate();
 
-  // 1. Check Anti-Passback (Max 1 points-earning visit check-in per member per day in production; relaxed on local dev for test scanning)
-  const isLocalDev =
-    typeof window !== 'undefined' &&
-    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+  // 1. Check Anti-Passback (Max 1 points-earning visit check-in per member per day in production; relaxed in Vite DEV)
+  const isLocalDev = Boolean((import.meta as any).env?.DEV);
   let visitMap: Record<string, string> = {};
   try {
     const rawMap = localStorage.getItem(VISIT_ANTI_PASSBACK_KEY);
@@ -415,7 +408,29 @@ export async function recordVerifiedReceptionVisit(
     visitMap = {};
   }
 
-  const alreadyCheckedInToday = !isLocalDev && Boolean(cleanKey && visitMap[cleanKey] === today);
+  let alreadyCheckedInToday = !isLocalDev && Boolean(cleanKey && visitMap[cleanKey] === today);
+
+  // Also check Supabase profiles.last_checkin_at across reception devices
+  if (!alreadyCheckedInToday && !isLocalDev && cleanKey) {
+    try {
+      const stripped = cleanKey.replace(/^QR_MEMBER_/i, '');
+      const { data: prof } = await supabase
+        .from('profiles')
+        .select('id, email, name, member_id, last_checkin_at')
+        .or(`member_id.eq.${stripped},qr_token.eq.${cleanKey}`)
+        .maybeSingle();
+      if (prof?.last_checkin_at && String(prof.last_checkin_at).slice(0, 10) === today) {
+        alreadyCheckedInToday = true;
+      } else if (prof?.id) {
+        await supabase
+          .from('profiles')
+          .update({ last_checkin_at: new Date().toISOString() })
+          .eq('id', prof.id);
+      }
+    } catch {
+      /* ignore */
+    }
+  }
   if (cleanKey && !alreadyCheckedInToday) {
     visitMap[cleanKey] = today;
     try {
@@ -547,7 +562,66 @@ export function registerPendingReferral(params: {
     referrals: updatedRegistry,
   });
 
+  // Persist to Supabase `referrals` table so reception tablets can verify & credit across devices!
+  const currentUser = getCachedUser();
+  if (email) {
+    if (params.referrerMemberId && currentUser?.id) {
+      // Referrer inviting a friend by email from their Golf Journey page
+      supabase
+        .from('referrals')
+        .upsert(
+          {
+            referrer_user_id: currentUser.id,
+            referrer_code: referrerCode,
+            referrer_member_id: params.referrerMemberId,
+            referred_email: email,
+            referred_name: name,
+            status: 'pending',
+          },
+          { onConflict: 'referred_email' }
+        )
+        .then(() => {});
+    } else {
+      // New member entering a friend's referral code at Sign Up
+      supabase.rpc('rpc_register_referral', { p_referral_code: referrerCode }).then(() => {});
+    }
+  }
+
   return { ok: true, referral: newReferral };
+}
+
+export async function syncReferralsFromSupabase(): Promise<FriendReferral[]> {
+  try {
+    const currentUser = getCachedUser();
+    if (!currentUser?.id) return getStoredReferralRegistry();
+    const { data, error } = await supabase
+      .from('referrals')
+      .select('*')
+      .eq('referrer_user_id', currentUser.id)
+      .order('created_at', { ascending: false });
+    if (!error && Array.isArray(data) && data.length > 0) {
+      const mapped: FriendReferral[] = data.map((row: any) => ({
+        id: String(row.id),
+        referrerCode: row.referrer_code,
+        referrerMemberId: row.referrer_member_id || currentUser.member_id,
+        friendName: row.referred_name || row.referred_email || 'Invited Friend',
+        friendEmail: row.referred_email,
+        friendMemberId: row.referred_user_id || undefined,
+        invitedDate: String(row.created_at || '').slice(0, 10) || getTodayIsoDate(),
+        status: row.status === 'verified' ? 'first_visit_verified' : 'pending_first_visit',
+        bonusPoints: Number(row.points_awarded) || 200,
+        verifiedAt: row.verified_at ? `Verified at Reception (${String(row.verified_at).slice(0, 10)})` : undefined,
+        referrerCredited: row.status === 'verified',
+      }));
+      saveStoredReferralRegistry(mapped);
+      const currentJourney = getJourneyState();
+      saveJourneyState({ ...currentJourney, referrals: mapped });
+      return mapped;
+    }
+  } catch {
+    /* ignore */
+  }
+  return getStoredReferralRegistry();
 }
 
 /**
@@ -557,12 +631,84 @@ export function registerPendingReferral(params: {
  */
 export async function verifyReferralOnReceptionScan(
   scannedIdentifier: string,
-  scannedName?: string,
+  _scannedName?: string,
   scannedEmail?: string
 ): Promise<FriendReferral | null> {
-  const cleanId = (scannedIdentifier || '').replace('QR_MEMBER_', '').trim().toUpperCase();
-  const cleanName = (scannedName || '').trim().toLowerCase();
-  const cleanEmail = (scannedEmail || '').trim().toLowerCase();
+  const cleanId = (scannedIdentifier || '').replace(/^QR_MEMBER_/i, '').trim().toUpperCase();
+  let cleanEmail = (scannedEmail || '').trim().toLowerCase();
+  let resolvedUserId = '';
+  let resolvedName = _scannedName || '';
+
+  // Look up member in Supabase so cross-device referrals entered on phones match on the reception tablet
+  try {
+    if (!cleanEmail && cleanId) {
+      const { data: prof } = await supabase
+        .from('profiles')
+        .select('id, email, name, member_id')
+        .or(`member_id.eq.${cleanId},qr_token.eq.QR_MEMBER_${cleanId}`)
+        .maybeSingle();
+      if (prof) {
+        cleanEmail = (prof.email || '').trim().toLowerCase();
+        resolvedUserId = prof.id;
+        resolvedName = prof.name || resolvedName;
+      }
+    }
+
+    if (cleanEmail || resolvedUserId) {
+      let query = supabase.from('referrals').select('*').eq('status', 'pending');
+      if (cleanEmail && resolvedUserId) {
+        query = query.or(`referred_email.eq.${cleanEmail},referred_user_id.eq.${resolvedUserId}`);
+      } else if (cleanEmail) {
+        query = query.eq('referred_email', cleanEmail);
+      } else {
+        query = query.eq('referred_user_id', resolvedUserId);
+      }
+
+      const { data: dbRef } = await query.maybeSingle();
+      if (dbRef) {
+        await supabase
+          .from('referrals')
+          .update({
+            status: 'verified',
+            points_awarded: 200,
+            referred_user_id: resolvedUserId || dbRef.referred_user_id,
+            verified_at: new Date().toISOString(),
+          })
+          .eq('id', dbRef.id);
+
+        if (dbRef.referrer_user_id) {
+          await adjustMemberPointsInSupabase(
+            dbRef.referrer_user_id,
+            200,
+            `Referral Bonus: ${resolvedName || dbRef.referred_name || cleanEmail} completed 1st paid visit`
+          ).catch(() => {});
+        }
+        if (resolvedUserId) {
+          await adjustMemberPointsInSupabase(
+            resolvedUserId,
+            200,
+            'Welcome Referral Bonus: 1st paid visit verified at Reception'
+          ).catch(() => {});
+        }
+
+        return {
+          id: String(dbRef.id),
+          referrerCode: dbRef.referrer_code,
+          referrerMemberId: dbRef.referrer_member_id || undefined,
+          friendName: resolvedName || dbRef.referred_name || cleanEmail,
+          friendEmail: dbRef.referred_email,
+          friendMemberId: cleanId || undefined,
+          invitedDate: String(dbRef.created_at || '').slice(0, 10) || getTodayIsoDate(),
+          status: 'first_visit_verified',
+          bonusPoints: 200,
+          verifiedAt: `Verified at Reception (${getTodayIsoDate()})`,
+          referrerCredited: true,
+        };
+      }
+    }
+  } catch {
+    /* fall through to local registry check */
+  }
 
   const registry = getStoredReferralRegistry();
   // SECURITY FIX: Require exact Member ID or Email match (do not match by common first name alone)

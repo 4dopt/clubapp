@@ -28,7 +28,7 @@ export class ErrorBoundary extends Component<Props, State> {
     if (this.state.hasError) {
       return (
         <div style={{ padding: '40px 20px', textAlign: 'center', backgroundColor: 'var(--bg-primary)', minHeight: '100vh', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center' }}>
-          <h2 style={{ fontSize: '1.4rem', color: '#fff', marginBottom: '8px' }}>Something went wrong</h2>
+          <h2 style={{ fontSize: '1.4rem', color: 'var(--text-primary)', fontWeight: 800, marginBottom: '8px' }}>Something went wrong</h2>
           <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '24px', maxWidth: '320px', lineHeight: 1.4 }}>
             An unexpected error occurred. Tap below to reload your PlayGolf app.
           </p>

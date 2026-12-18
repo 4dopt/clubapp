@@ -47,11 +47,10 @@ export function setMemberUpgradedTier(userId: string, tier: CardVisualTier): voi
 export function resolveCardVisualTier(user: User): CardVisualTier {
   const pts = Number(user.points ?? user.points_balance ?? 0);
   const rawTier = (user.tier || '').toLowerCase();
-  const upgraded = getMemberUpgradedTier(user.id);
 
-  if (pts >= 20000 || rawTier === 'platinum' || upgraded === 'Platinum') return 'Platinum';
-  if (pts >= 10000 || rawTier === 'gold' || upgraded === 'Gold') return 'Gold';
-  if (pts >= 1000 || upgraded === 'Silver') return 'Silver';
+  if (pts >= 20000 || rawTier === 'platinum') return 'Platinum';
+  if (pts >= 10000 || rawTier === 'gold') return 'Gold';
+  if (pts >= 1000) return 'Silver';
   return 'Green';
 }
 

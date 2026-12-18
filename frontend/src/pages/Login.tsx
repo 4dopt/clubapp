@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import {
   Sparkles,
   Shield,
@@ -23,8 +23,8 @@ import {
   Target,
   Wifi,
 } from 'lucide-react';
-import { adminApi, User as MemberUser } from '../api';
 import { useAuth } from '../auth';
+import { isAuthorizedAdminUser } from '../utils/securityGuard';
 import {
   supabase,
   isPasswordRecoveryPending,
@@ -33,6 +33,7 @@ import {
 } from '../supabase';
 import {
   supabaseSignIn,
+  supabaseSignOut,
   supabaseSignUp,
   supabaseResetPassword,
   supabaseUpdatePassword,
@@ -41,8 +42,25 @@ import {
 import { registerPendingReferral } from '../loyaltyJourneyStore';
 import { sendWelcomeMemberEmail } from '../emailService';
 
+const ONBOARDING_SEEN_KEY = 'playgolf.onboarding_seen_v1';
+
 export function Login() {
-  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => !isPasswordRecoveryPending());
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => {
+    if (isPasswordRecoveryPending()) return false;
+    try {
+      return localStorage.getItem(ONBOARDING_SEEN_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const dismissOnboarding = () => {
+    try {
+      localStorage.setItem(ONBOARDING_SEEN_KEY, '1');
+    } catch {
+      /* ignore */
+    }
+    setShowOnboarding(false);
+  };
   const [slideIndex, setSlideIndex] = useState<number>(0);
   const touchStartX = useRef<number | null>(null);
 
@@ -62,6 +80,7 @@ export function Login() {
   const [signUpPassword, setSignUpPassword] = useState('');
   const [signUpConfirmPassword, setSignUpConfirmPassword] = useState('');
   const [signUpReferralCode, setSignUpReferralCode] = useState('');
+  const [signUpTermsAccepted, setSignUpTermsAccepted] = useState(false);
   const [showSignUpPassword, setShowSignUpPassword] = useState(false);
 
   // Forgot / Recovery Password fields
@@ -70,8 +89,10 @@ export function Login() {
   const [confirmRecoveryPassword, setConfirmRecoveryPassword] = useState('');
   const [showRecoveryPassword, setShowRecoveryPassword] = useState(false);
 
-  // Admin PIN field
-  const [adminPin, setAdminPin] = useState('');
+  // Staff / Admin Email & Password fields
+  const [staffEmail, setStaffEmail] = useState('');
+  const [staffPassword, setStaffPassword] = useState('');
+  const [showStaffPassword, setShowStaffPassword] = useState(false);
 
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState(() =>
@@ -196,8 +217,13 @@ export function Login() {
       return;
     }
 
-    if (signUpConfirmPassword && signUpPassword !== signUpConfirmPassword) {
+    if (signUpPassword !== signUpConfirmPassword) {
       setError('Passwords do not match. Please double-check your password.');
+      return;
+    }
+
+    if (!signUpTermsAccepted) {
+      setError('Please accept the Terms of Service and Privacy Policy to create your member account.');
       return;
     }
 
@@ -292,7 +318,7 @@ export function Login() {
       return;
     }
 
-    if (confirmRecoveryPassword && newRecoveryPassword !== confirmRecoveryPassword) {
+    if (newRecoveryPassword !== confirmRecoveryPassword) {
       setError('Passwords do not match. Please double-check your new password.');
       return;
     }
@@ -312,30 +338,32 @@ export function Login() {
     }
   };
 
-  // 5. Staff / Admin PIN Login Handler
-  const handleAdminPinLogin = async (e: React.FormEvent) => {
+  // 5. Staff / Admin Email & Password Login Handler (Supabase Auth + Role Guard)
+  const handleStaffLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setSuccessMsg('');
+
+    if (!staffEmail.trim() || !staffPassword) {
+      setError('Please enter your staff email address and password.');
+      return;
+    }
+
     setLoading(true);
     try {
-      const res = await adminApi.login(adminPin);
-      const adminUser: MemberUser = {
-        id: 'usr_admin_jay',
-        email: 'jay@gmail.com',
-        name: 'Jay (Admin)',
-        role: 'admin',
-        member_id: 'PG-000001',
-        tier: 'Platinum',
-        points: 22500,
-        points_ytd: 22500,
-        qr_token: 'QR_ADMIN_JAY',
-        created_at: '2026-01-01T00:00:00.000Z',
-      };
-      await signIn(res.admin_token, adminUser);
+      const res = await supabaseSignIn(staffEmail, staffPassword);
+      if (!isAuthorizedAdminUser(res.user.email, res.user.role)) {
+        await supabaseSignOut();
+        throw new Error('Access denied: This terminal is restricted to authorized PlayGolf staff and administrators.');
+      }
+      const accessToken = res.session?.access_token || '';
+      if (!accessToken) {
+        throw new Error('Authentication token could not be issued. Please try again.');
+      }
+      await signIn(accessToken, { ...res.user, role: 'admin' });
       navigate('/admin', { replace: true });
     } catch (err: any) {
-      setError(err.message || 'Invalid Admin PIN');
+      setError(err.message || 'Invalid staff email or password.');
     } finally {
       setLoading(false);
     }
@@ -912,7 +940,7 @@ export function Login() {
           />
           <button
             type="button"
-            onClick={() => setShowOnboarding(false)}
+            onClick={dismissOnboarding}
             style={{
               background: 'var(--bg-subtle)',
               border: '1px solid var(--border-color)',
@@ -1051,7 +1079,7 @@ export function Login() {
                 className="btn-primary"
                 onClick={() => {
                   setTab('signin');
-                  setShowOnboarding(false);
+                  dismissOnboarding();
                 }}
                 style={{ height: '50px', fontSize: '0.95rem' }}
               >
@@ -1061,7 +1089,7 @@ export function Login() {
                 type="button"
                 onClick={() => {
                   setTab('signup');
-                  setShowOnboarding(false);
+                  dismissOnboarding();
                 }}
                 style={{
                   height: '46px',
@@ -1529,11 +1557,43 @@ export function Login() {
               <input
                 type="text"
                 className="form-input"
-                placeholder="e.g. PG-ALEX-45B5"
+                placeholder="e.g. PGREF-2445B5"
                 value={signUpReferralCode}
                 onChange={(e) => setSignUpReferralCode(e.target.value.toUpperCase())}
               />
             </div>
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '10px',
+                fontSize: '0.76rem',
+                color: 'var(--slate-grey)',
+                lineHeight: 1.45,
+                marginBottom: '12px',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={signUpTermsAccepted}
+                onChange={(e) => setSignUpTermsAccepted(e.target.checked)}
+                required
+                style={{ marginTop: '3px', accentColor: 'var(--brand-green)', width: '16px', height: '16px', flexShrink: 0 }}
+              />
+              <span>
+                I agree to the PlayGolf{' '}
+                <Link to="/terms" style={{ color: 'var(--brand-green)', fontWeight: 700, textDecoration: 'underline' }}>
+                  Terms of Service
+                </Link>{' '}
+                and{' '}
+                <Link to="/privacy" style={{ color: 'var(--brand-green)', fontWeight: 700, textDecoration: 'underline' }}>
+                  Privacy Policy
+                </Link>
+                , and consent to receiving transactional membership &amp; booking emails.
+              </span>
+            </label>
 
             <button
               type="submit"
@@ -1724,9 +1784,9 @@ export function Login() {
           </form>
         )}
 
-        {/* 5. STAFF / ADMIN PIN SIGN IN FORM */}
+        {/* 5. STAFF / ADMIN EMAIL & PASSWORD SIGN IN FORM */}
         {tab === 'admin' && (
-          <form onSubmit={handleAdminPinLogin}>
+          <form onSubmit={handleStaffLogin}>
             <div style={{ marginBottom: '12px' }}>
               <button
                 type="button"
@@ -1752,18 +1812,76 @@ export function Login() {
               </button>
             </div>
 
+            <div
+              style={{
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderRadius: '12px',
+                padding: '10px 12px',
+                marginBottom: '14px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontSize: '0.78rem',
+                color: '#334155',
+                fontWeight: 600,
+              }}
+            >
+              <Shield size={16} color="#047857" style={{ flexShrink: 0 }} />
+              <span>Reception &amp; Club Management Terminal — Sign in with authorized staff email &amp; password.</span>
+            </div>
+
             <div className="form-group">
-              <label className="form-label">Staff / Admin Security PIN</label>
+              <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Mail size={14} /> Staff / Admin Email
+              </label>
               <input
-                type="password"
-                inputMode="numeric"
+                type="email"
                 className="form-input"
-                placeholder="Enter Staff Security PIN"
-                value={adminPin}
-                onChange={(e) => setAdminPin(e.target.value)}
+                placeholder="help@contact.playgolfapp.co.uk"
+                value={staffEmail}
+                onChange={(e) => setStaffEmail(e.target.value)}
+                autoComplete="email"
                 required
-                style={{ textAlign: 'center', fontSize: '1.15rem', letterSpacing: '0.2em' }}
               />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Lock size={14} /> Password
+              </label>
+              <div style={{ position: 'relative' }}>
+                <input
+                  type={showStaffPassword ? 'text' : 'password'}
+                  className="form-input"
+                  placeholder="Enter staff password"
+                  value={staffPassword}
+                  onChange={(e) => setStaffPassword(e.target.value)}
+                  autoComplete="current-password"
+                  required
+                  style={{ paddingRight: '42px' }}
+                />
+                <button
+                  type="button"
+                  aria-label={showStaffPassword ? 'Hide password' : 'Show password'}
+                  onClick={() => setShowStaffPassword((v) => !v)}
+                  style={{
+                    position: 'absolute',
+                    right: '10px',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--slate-grey)',
+                    cursor: 'pointer',
+                    padding: '4px',
+                    display: 'flex',
+                    alignItems: 'center',
+                  }}
+                >
+                  {showStaffPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
             </div>
 
             <button
@@ -1779,9 +1897,18 @@ export function Login() {
         </div>
       </div>
 
-      {/* Subtle, faint Staff PIN link at the very bottom of the page */}
-      {tab !== 'admin' && (
-        <div style={{ textAlign: 'center', paddingTop: '24px', paddingBottom: '4px' }}>
+      {/* Legal Links + Subtle Staff PIN button at the very bottom of the page */}
+      <div style={{ textAlign: 'center', paddingTop: '20px', paddingBottom: '4px', display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '12px', fontSize: '0.72rem', color: '#94a3b8' }}>
+          <Link to="/privacy" style={{ color: '#64748b', textDecoration: 'none', fontWeight: 600 }}>
+            Privacy Policy
+          </Link>
+          <span>•</span>
+          <Link to="/terms" style={{ color: '#64748b', textDecoration: 'none', fontWeight: 600 }}>
+            Terms of Service
+          </Link>
+        </div>
+        {tab !== 'admin' && (
           <button
             type="button"
             onClick={() => {
@@ -1804,8 +1931,8 @@ export function Login() {
           >
             Staff PIN
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

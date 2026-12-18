@@ -156,11 +156,11 @@ max_indexes = 5
 enabled = true
 # The base URL of your website. Used as an allow-list for redirects and for constructing URLs used
 # in emails.
-site_url = "http://127.0.0.1:3000"
+site_url = "https://playgolfapp.co.uk"
 # The public URL that Auth serves on. Defaults to the API external URL with `/auth/v1` appended.
 # external_url = ""
 # A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
-additional_redirect_urls = ["https://127.0.0.1:3000", "http://localhost:3000/**", "http://localhost:5173/**", "http://localhost:8081/**", "http://localhost:8082/**", "https://*.netlify.app/**"]
+additional_redirect_urls = ["https://playgolfapp.co.uk/**", "https://www.playgolfapp.co.uk/**", "http://localhost:5173/**", "http://localhost:8081/**", "http://localhost:8082/**"]
 # How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
 jwt_expiry = 3600
 # JWT issuer URL. If not set, defaults to auth.external_url.
@@ -196,7 +196,7 @@ password_requirements = ""
 
 [auth.rate_limit]
 # Number of emails that can be sent per hour. Requires auth.email.smtp to be enabled.
-email_sent = 2
+email_sent = 100
 # Number of SMS messages that can be sent per hour. Requires auth.sms to be enabled.
 sms_sent = 30
 # Number of anonymous sign-ins that can be made per hour per IP address. Requires enable_anonymous_sign_ins = true.
@@ -225,40 +225,40 @@ double_confirm_changes = true
 # If enabled, users need to confirm their email address before signing in.
 enable_confirmations = true
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
-secure_password_change = false
+secure_password_change = true
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
-max_frequency = "1s"
+max_frequency = "30s"
 # Number of characters used in the email OTP.
 otp_length = 6
 # Number of seconds before the email OTP expires (defaults to 1 hour).
 otp_expiry = 3600
 
 # Use a production-ready SMTP server (Resend Custom SMTP)
-# [auth.email.smtp]
-# enabled = true
-# host = "smtp.resend.com"
-# port = 465
-# user = "resend"
-# pass = "env(RESEND_API_KEY)"
-# admin_email = "noreply@yourdomain.com"
-# sender_name = "PlayGolf Member Club"
+[auth.email.smtp]
+enabled = true
+host = "smtp.resend.com"
+port = 465
+user = "resend"
+pass = "env(RESEND_API_KEY)"
+admin_email = "noreply@contact.playgolfapp.co.uk"
+sender_name = "PlayGolf Member Club"
 
 # Custom PlayGolf Auth Email Templates
 [auth.email.template.confirmation]
 subject = "Confirm your PlayGolf Member Club email"
-content_path = "./supabase/templates/confirm_signup.html"
+content_path = "./templates/confirm_signup.html"
 
 [auth.email.template.recovery]
 subject = "Reset your PlayGolf Member Club password"
-content_path = "./supabase/templates/reset_password.html"
+content_path = "./templates/reset_password.html"
 
 [auth.email.template.magic_link]
 subject = "Your PlayGolf Member Club sign-in link"
-content_path = "./supabase/templates/magic_link.html"
+content_path = "./templates/magic_link.html"
 
 [auth.email.template.email_change]
 subject = "Confirm your new PlayGolf email address"
-content_path = "./supabase/templates/change_email.html"
+content_path = "./templates/change_email.html"
 
 # Uncomment to customize notification email template
 # [auth.email.notification.password_changed]

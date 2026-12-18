@@ -34,7 +34,10 @@ import {
   parseBookingAddons,
   ACTIVITY_METADATA,
 } from '../bookingsStore';
-import { parseDailyOfferQrPayload } from '../dailyOffersStore';
+import {
+  parseDailyOfferQrPayload,
+  markDailyOfferClaimFulfilledInSupabase,
+} from '../dailyOffersStore';
 import { getVisitPointsRate, recordVerifiedReceptionVisit } from '../loyaltyJourneyStore';
 
 // Web Audio API feedback chime for instant scan confirmation
@@ -193,13 +196,16 @@ export function AdminScan() {
           ? `${qrPayloadDailyOffer.day_name} Offer: ${qrPayloadDailyOffer.offer_title} (${qrPayloadDailyOffer.deal_badge})`
           : 'Offer of the Day Pass';
 
+        const targetPassCode = qrPayloadDailyOffer?.pass_code || qrText;
+        await markDailyOfferClaimFulfilledInSupabase(targetPassCode);
+
         try {
-          const res = await adminApi.fulfillRewardQr(token, qrPayloadDailyOffer?.pass_code || qrText);
+          const res = await adminApi.fulfillRewardQr(token, targetPassCode);
           if (res?.member?.name) memberName = res.member.name;
           if (res?.member?.member_id) memberId = res.member.member_id;
           if (res?.redemption?.reward_title) rewardTitle = res.redemption.reward_title;
         } catch (err: any) {
-          if (err?.message?.includes('already been fulfilled')) {
+          if (err?.message?.includes('already been fulfilled') || err?.message?.includes('already been redeemed')) {
             throw err;
           }
         }
@@ -247,33 +253,6 @@ export function AdminScan() {
         // If scanned from another device via QR JSON payload and not yet in local list, add it
         if (!foundBk && qrPayloadBooking) {
           foundBk = qrPayloadBooking;
-          saveStoredBookings([foundBk, ...syncedList]);
-        }
-
-        // Built-in sample fallback for PG-BK884920 or PG-BK109283 so staff can always test Pre-Ordered Food & Add-ons scanning
-        if (!foundBk && (upper === 'PG-BK884920' || upper === 'PG-BK109283')) {
-          const todayIso = new Date().toISOString().split('T')[0];
-          foundBk = {
-            id: 'bk_sample_' + Date.now(),
-            booking_code: upper,
-            user_id: 'usr_member_1',
-            user_name: 'Alex Morgan',
-            user_member_id: 'PG-2445B5',
-            member_tier: 'Gold',
-            activity_id: 'nine-holes',
-            activity_name: '9 Holes Championship Course',
-            date: todayIso,
-            time: '14:30',
-            duration: '120 mins',
-            party_size: 2,
-            bay_assignment: 'Tee 1 (Championship)',
-            payment_status: 'paid',
-            price: '£67.00',
-            status: 'confirmed',
-            notes:
-              'Round: 9 Holes (Weekday Rate) • Extras: Electric Buggy Hire • Pre-Order Food/Drinks: 1x Classic Loaded Nachos (£6.00), 1x Crispy Chicken Wings (£6.00), 2x Ice-Cold Beer Pint (£10.00)',
-            created_at: new Date().toISOString(),
-          };
           saveStoredBookings([foundBk, ...syncedList]);
         }
 

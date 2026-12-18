@@ -218,12 +218,11 @@ export function AdminBookings() {
 
   const handleCreateManualBooking = (e: React.FormEvent) => {
     e.preventDefault();
-    const member = members.find((m) => m.id === selectedMemberId) || {
-      id: 'usr_member_1',
-      name: 'Alex Morgan',
-      member_id: 'PG-2445B5',
-      tier: 'Silver' as const,
-    };
+    const member = members.find((m) => m.id === selectedMemberId);
+    if (!member) {
+      setMessage('⚠️ Please select a registered member before creating a manual booking.');
+      return;
+    }
 
     const meta = ACTIVITY_METADATA[selectedActivity];
 

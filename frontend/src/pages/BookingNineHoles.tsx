@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -9,9 +9,12 @@ import {
   CheckCircle2,
   QrCode,
   Sparkles,
+  AlertCircle,
 } from 'lucide-react';
 import { useAuth } from '../auth';
-import { BookingItem, createBooking } from '../bookingsStore';
+import { resolveCardVisualTier } from '../components/MembershipCard';
+import { BookingItem, createBooking, getTierBookingDiscountRate } from '../bookingsStore';
+import { fetchBookedSlotCountsFromSupabase } from '../supabaseService';
 import { BookingPassModal } from '../components/BookingPassModal';
 import { FoodUpsellStep, SelectedUpsellOrder } from '../components/FoodUpsellStep';
 
@@ -57,16 +60,25 @@ export function BookingNineHoles() {
   const accentSoft = '#f0f9ff';
   const accentBorder = '#bae6fd';
 
+  const todayIso = new Date().toISOString().split('T')[0];
   const [selectedRoundId, setSelectedRoundId] = useState<string>('9-holes');
-  const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
-  const [selectedTime, setSelectedTime] = useState<string>('10:00');
+  const [selectedDate, setSelectedDate] = useState<string>(todayIso);
+  const [selectedTime, setSelectedTime] = useState<string>('10:30');
   const [timeError, setTimeError] = useState<string>('');
+  const [bookingError, setBookingError] = useState<string>('');
+  const [slotCounts, setSlotCounts] = useState<Record<string, number>>({});
   const [selectedAddOns, setSelectedAddOns] = useState<string[]>([]);
   const [notes, setNotes] = useState<string>('');
   const [showUpsellStep, setShowUpsellStep] = useState<boolean>(false);
   const [upsellSummary, setUpsellSummary] = useState<string>('');
   const [createdBooking, setCreatedBooking] = useState<BookingItem | null>(null);
   const [passModalBooking, setPassModalBooking] = useState<BookingItem | null>(null);
+
+  useEffect(() => {
+    fetchBookedSlotCountsFromSupabase('nine-holes', selectedDate)
+      .then(setSlotCounts)
+      .catch(() => setSlotCounts({}));
+  }, [selectedDate]);
 
   // Determine if selectedDate is Weekend (Saturday = 6, Sunday = 0) or Weekday (Mon–Fri)
   const dayOfWeek = selectedDate ? new Date(`${selectedDate}T12:00:00`).getDay() : 1;
@@ -83,12 +95,27 @@ export function BookingNineHoles() {
     const item = ADD_ONS.find((a) => a.id === id);
     return acc + (item ? item.price : 0);
   }, 0);
-  const totalPrice = activeRoundPrice + addOnsTotal;
+  const visualTier = user ? resolveCardVisualTier(user) : 'Green';
+  const discountRate = getTierBookingDiscountRate(visualTier);
+  const discountPct = Math.round(discountRate * 100);
+  const rawSubtotal = activeRoundPrice + addOnsTotal;
+  const totalPrice = Number((rawSubtotal * (1 - discountRate)).toFixed(2));
+
+  const isPastTimeToday = (val: string, dateStr: string) => {
+    if (dateStr !== todayIso) return false;
+    const now = new Date();
+    const nowHm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    return val <= nowHm;
+  };
 
   const handleTimeChange = (val: string) => {
     setSelectedTime(val);
     if (val < '09:00' || val > '18:00') {
       setTimeError('Please select a tee time between 09:00 AM and 06:00 PM.');
+    } else if (isPastTimeToday(val, selectedDate)) {
+      setTimeError('Selected tee time has already passed today. Please choose a later time or tomorrow.');
+    } else if ((slotCounts[val] || 0) >= 4) {
+      setTimeError('This tee time slot is fully booked. Please select another time.');
     } else {
       setTimeError('');
     }
@@ -96,14 +123,33 @@ export function BookingNineHoles() {
 
   const handleBookSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setBookingError('');
+    if (selectedDate < todayIso) {
+      setTimeError('Bookings cannot be made in the past.');
+      return;
+    }
     if (selectedTime < '09:00' || selectedTime > '18:00') {
       setTimeError('Please select a tee time between 09:00 AM and 06:00 PM.');
+      return;
+    }
+    if (isPastTimeToday(selectedTime, selectedDate)) {
+      setTimeError('Selected tee time has already passed today. Please choose a later time or future date.');
+      return;
+    }
+    if ((slotCounts[selectedTime] || 0) >= 4) {
+      setTimeError('This tee time slot is fully booked. Please select another time.');
       return;
     }
     setShowUpsellStep(true);
   };
 
   const handleFinalizeBooking = (upsellOrder: SelectedUpsellOrder) => {
+    if (!user) {
+      setBookingError('Please sign in to complete your reservation.');
+      setShowUpsellStep(false);
+      return;
+    }
+
     const addOnLabels = selectedAddOns
       .map((id) => ADD_ONS.find((a) => a.id === id)?.label)
       .filter(Boolean)
@@ -111,6 +157,7 @@ export function BookingNineHoles() {
 
     const combinedNotes = [
       `Round: ${activeRound.label} (${isWeekend ? 'Weekend' : 'Weekday'} Rate)`,
+      discountPct > 0 ? `${visualTier} Tier Discount: -${discountPct}% Applied` : '',
       addOnLabels ? `Extras: ${addOnLabels}` : '',
       upsellOrder.summaryText,
       notes.trim(),
@@ -121,25 +168,30 @@ export function BookingNineHoles() {
     const finalAmount = totalPrice + upsellOrder.upsellTotal;
     setUpsellSummary(upsellOrder.summaryText);
 
-    const newBk = createBooking({
-      user_id: user?.id || 'usr_member_1',
-      user_name: user?.name || 'Alex Morgan',
-      user_member_id: user?.member_id || 'PG-2445B5',
-      member_tier: user?.tier || 'Silver',
-      activity_id: 'nine-holes',
-      activity_name: `${activeRound.label} Championship Course`,
-      date: selectedDate,
-      time: selectedTime,
-      duration: activeRound.duration,
-      party_size: 1,
-      bay_assignment: 'Tee 1 (Championship)',
-      payment_status: 'paid',
-      price: `£${finalAmount.toFixed(2)}`,
-      notes: combinedNotes,
-    });
+    try {
+      const newBk = createBooking({
+        user_id: user.id,
+        user_name: user.name,
+        user_member_id: user.member_id,
+        member_tier: user.tier || 'Silver',
+        activity_id: 'nine-holes',
+        activity_name: `${activeRound.label} Championship Course`,
+        date: selectedDate,
+        time: selectedTime,
+        duration: activeRound.duration,
+        party_size: 1,
+        bay_assignment: 'Tee 1 (Championship)',
+        payment_status: 'pay_at_desk',
+        price: `£${finalAmount.toFixed(2)}`,
+        notes: combinedNotes,
+      });
 
-    setShowUpsellStep(false);
-    setCreatedBooking(newBk);
+      setShowUpsellStep(false);
+      setCreatedBooking(newBk);
+    } catch (err: any) {
+      setShowUpsellStep(false);
+      setBookingError(err?.message || 'Unable to create booking. Please check your active booking limits.');
+    }
   };
 
   return (
@@ -314,7 +366,7 @@ export function BookingNineHoles() {
               </div>
             )}
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>Total Fee:</span>
+              <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>Pay at Reception:</span>
               <span style={{ color: 'var(--text-primary)', fontWeight: 800 }}>{createdBooking.price}</span>
             </div>
           </div>
@@ -458,8 +510,12 @@ export function BookingNineHoles() {
               <input
                 type="date"
                 className="form-input"
+                min={todayIso}
                 value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
+                onChange={(e) => {
+                  setSelectedDate(e.target.value);
+                  setTimeError('');
+                }}
                 required
               />
             </div>
@@ -499,23 +555,28 @@ export function BookingNineHoles() {
               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                 {QUICK_TIMES.map((t) => {
                   const active = selectedTime === t;
+                  const isFull = (slotCounts[t] || 0) >= 4;
+                  const isPast = isPastTimeToday(t, selectedDate);
+                  const disabled = isFull || isPast;
                   return (
                     <button
                       type="button"
                       key={t}
+                      disabled={disabled}
                       onClick={() => handleTimeChange(t)}
                       style={{
                         padding: '6px 10px',
                         borderRadius: '999px',
                         border: active ? `1.5px solid ${accent}` : '1px solid var(--border-color)',
-                        background: active ? accentSoft : 'var(--bg-subtle)',
-                        color: active ? accent : 'var(--text-secondary)',
+                        background: disabled ? '#f1f5f9' : active ? accentSoft : 'var(--bg-subtle)',
+                        color: disabled ? '#94a3b8' : active ? accent : 'var(--text-secondary)',
                         fontWeight: 700,
                         fontSize: '0.74rem',
-                        cursor: 'pointer',
+                        cursor: disabled ? 'not-allowed' : 'pointer',
+                        opacity: disabled ? 0.65 : 1,
                       }}
                     >
-                      {t}
+                      {t}{isFull ? ' (Full)' : ''}
                     </button>
                   );
                 })}
@@ -575,6 +636,44 @@ export function BookingNineHoles() {
               />
             </div>
 
+            {discountPct > 0 && (
+              <div
+                style={{
+                  marginBottom: '12px',
+                  padding: '8px 12px',
+                  borderRadius: '10px',
+                  background: '#ecfdf5',
+                  border: '1px solid #a7f3d0',
+                  color: '#047857',
+                  fontSize: '0.76rem',
+                  fontWeight: 800,
+                }}
+              >
+                ★ {visualTier} Tier Perk: {discountPct}% member discount applied (£{rawSubtotal.toFixed(2)} → £{totalPrice.toFixed(2)})
+              </div>
+            )}
+
+            {bookingError && (
+              <div
+                style={{
+                  marginBottom: '12px',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#b91c1c',
+                  fontSize: '0.78rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  fontWeight: 600,
+                }}
+              >
+                <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                <span>{bookingError}</span>
+              </div>
+            )}
+
             <button
               type="submit"
               className="btn-primary"
@@ -587,7 +686,7 @@ export function BookingNineHoles() {
                 boxShadow: '0 4px 14px rgba(2, 132, 199, 0.25)',
               }}
             >
-              Confirm {activeRound.label} Booking (£{totalPrice.toFixed(2)})
+              Reserve {activeRound.label} — Pay at Reception (£{totalPrice.toFixed(2)})
             </button>
           </div>
         </form>

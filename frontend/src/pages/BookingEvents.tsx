@@ -55,7 +55,7 @@ export function BookingEvents() {
       borderColor: 'rgba(2, 132, 199, 0.28)',
       priceGuide: 'Custom packages from £35 / person',
       features: [
-        'Private TrackMan 4 bay bays with interactive games & radar metrics',
+        'Private TrackMan 4 bays with interactive games & radar metrics',
         'Interactive AR Smart Darts social tournament lanes',
         'Full AV-equipped Fairway Conference Room for presentations',
         'Blue Zenzer Italian / Indian hot buffet & bar packages',
@@ -369,10 +369,10 @@ export function BookingEvents() {
               fontWeight: 700,
             }}
           >
-            <Phone size={15} style={{ color: 'var(--brand-green)' }} /> 020 8864 2020
+            <Phone size={15} style={{ color: 'var(--brand-green)' }} /> +44 20 8864 2020
           </a>
           <a
-            href="mailto:enquiries@playgolfnorthwickpark.com?subject=Group%20or%20Party%20Booking%20Enquiry"
+            href="mailto:help@contact.playgolfapp.co.uk?subject=Group%20or%20Party%20Booking%20Enquiry"
             style={{
               background: 'var(--bg-subtle)',
               border: '1px solid var(--border-color)',

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -11,17 +11,18 @@ import {
   Percent,
   Zap,
   Gift,
-  CreditCard,
   ShieldCheck,
   X,
+  AlertCircle,
 } from 'lucide-react';
 import { useAuth } from '../auth';
 import {
   CardVisualTier,
   resolveCardVisualTier,
-  setMemberUpgradedTier,
 } from '../components/MembershipCard';
-import { syncProfileAndUsersTables } from '../supabaseService';
+import { supabase } from '../supabase';
+import { secureRandomHex } from '../supabaseService';
+import { sendTierUpgradeRequestEmail } from '../emailService';
 
 export interface UpgradePlan {
   tier: 'Silver' | 'Gold' | 'Platinum';
@@ -123,11 +124,37 @@ const TIER_RANK: Record<CardVisualTier, number> = {
 };
 
 export function MembershipUpgrade() {
-  const { user, setUser } = useAuth();
+  const { user } = useAuth();
   const [selectedUpgradePlan, setSelectedUpgradePlan] = useState<UpgradePlan | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState<'online' | 'desk'>('online');
   const [upgrading, setUpgrading] = useState(false);
+  const [upgradeError, setUpgradeError] = useState('');
   const [upgradeSuccessBanner, setUpgradeSuccessBanner] = useState<string | null>(null);
+  const [pendingRequest, setPendingRequest] = useState<{
+    reference_code: string;
+    requested_tier: string;
+    price_gbp: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    supabase
+      .from('tier_upgrade_requests')
+      .select('reference_code, requested_tier, price_gbp, status')
+      .eq('user_id', user.id)
+      .eq('status', 'pending_reception')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data) {
+          setPendingRequest({
+            reference_code: data.reference_code,
+            requested_tier: data.requested_tier,
+            price_gbp: Number(data.price_gbp) || 0,
+          });
+        }
+      });
+  }, [user?.id]);
 
   if (!user) return null;
 
@@ -141,29 +168,59 @@ export function MembershipUpgrade() {
   const handleConfirmUpgrade = async () => {
     if (!selectedUpgradePlan) return;
     setUpgrading(true);
+    setUpgradeError('');
     try {
-      const bonus = selectedUpgradePlan.instantBonusPoints;
-      const newPoints = currentPoints + bonus;
-      const newPointsYtd = (user.points_ytd || currentPoints) + bonus;
+      const refCode = `PG-UPG-${secureRandomHex(3)}`;
 
-      setMemberUpgradedTier(user.id, selectedUpgradePlan.tier);
+      // Cancel any earlier pending request from this user so only one active request exists
+      await supabase
+        .from('tier_upgrade_requests')
+        .update({ status: 'cancelled' })
+        .eq('user_id', user.id)
+        .eq('status', 'pending_reception');
 
-      const updatedUser = {
-        ...user,
-        tier: selectedUpgradePlan.tier,
-        points: newPoints,
-        points_balance: newPoints,
-        points_ytd: newPointsYtd,
-      };
+      const { error: insertErr } = await supabase.from('tier_upgrade_requests').insert({
+        reference_code: refCode,
+        user_id: user.id,
+        user_name: user.name || 'Club Member',
+        user_email: user.email || '',
+        user_member_id: user.member_id || 'PG-MEMBER',
+        current_tier: visualTier,
+        requested_tier: selectedUpgradePlan.tier,
+        price_gbp: selectedUpgradePlan.priceMonthly,
+        bonus_points: selectedUpgradePlan.instantBonusPoints,
+        status: 'pending_reception',
+      });
 
-      setUser(updatedUser);
-      await syncProfileAndUsersTables(updatedUser);
+      if (insertErr) {
+        throw new Error(insertErr.message || 'Unable to submit upgrade reservation right now.');
+      }
+
+      sendTierUpgradeRequestEmail({
+        user_id: user.id,
+        to_email: user.email,
+        member_name: user.name,
+        member_id: user.member_id,
+        reference_code: refCode,
+        requested_tier: selectedUpgradePlan.tier,
+        price_gbp: selectedUpgradePlan.priceMonthly,
+      }).catch(() => {});
+
+      setPendingRequest({
+        reference_code: refCode,
+        requested_tier: selectedUpgradePlan.tier,
+        price_gbp: selectedUpgradePlan.priceMonthly,
+      });
 
       setUpgradeSuccessBanner(
-        `Welcome to ${selectedUpgradePlan.name}! Your ${selectedUpgradePlan.bookingDiscountPct}% fixed booking discount and +${bonus.toLocaleString()} bonus PTS are now active.`
+        `${selectedUpgradePlan.name} upgrade reserved (Ref: ${refCode})! Present your Digital Club Pass at Northwick Park Reception (£${selectedUpgradePlan.priceMonthly}/mo) to settle payment and activate your ${selectedUpgradePlan.bookingDiscountPct}% discount & +${selectedUpgradePlan.instantBonusPoints.toLocaleString()} bonus PTS.`
       );
       setSelectedUpgradePlan(null);
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err: any) {
+      setUpgradeError(
+        err?.message || 'Unable to reserve upgrade right now. Please speak with Northwick Park Reception.'
+      );
     } finally {
       setUpgrading(false);
     }
@@ -540,7 +597,7 @@ export function MembershipUpgrade() {
                   <button
                     type="button"
                     onClick={() => {
-                      setPaymentMethod('online');
+                      setUpgradeError('');
                       setSelectedUpgradePlan(plan);
                     }}
                     style={{
@@ -684,55 +741,61 @@ export function MembershipUpgrade() {
               </div>
             </div>
 
-            {/* Payment Method Choice */}
-            <div style={{ marginBottom: '16px' }}>
-              <div style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '8px' }}>
-                Select Payment Option
+            {/* Pay at Reception Notice */}
+            <div
+              style={{
+                marginBottom: '16px',
+                padding: '12px 14px',
+                borderRadius: '12px',
+                border: '1.5px solid var(--brand-green)',
+                background: 'var(--brand-green-subtle)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', fontWeight: 800, color: 'var(--brand-green)' }}>
+                <ShieldCheck size={15} /> Pay at Reception Only (£{selectedUpgradePlan.priceMonthly}/month)
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('online')}
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: '12px',
-                    border: paymentMethod === 'online' ? '2px solid var(--brand-green)' : '1px solid var(--border-color)',
-                    background: paymentMethod === 'online' ? 'var(--brand-green-subtle)' : '#ffffff',
-                    color: 'var(--text-primary)',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 800, color: paymentMethod === 'online' ? 'var(--brand-green)' : 'var(--text-primary)' }}>
-                    <CreditCard size={14} /> Pay Online Now
-                  </div>
-                  <div style={{ fontSize: '0.68rem', color: 'var(--slate-grey)', marginTop: '2px', fontWeight: 600 }}>
-                    Card / Apple Pay (£{selectedUpgradePlan.priceMonthly})
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('desk')}
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: '12px',
-                    border: paymentMethod === 'desk' ? '2px solid var(--brand-green)' : '1px solid var(--border-color)',
-                    background: paymentMethod === 'desk' ? 'var(--brand-green-subtle)' : '#ffffff',
-                    color: 'var(--text-primary)',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 800, color: paymentMethod === 'desk' ? 'var(--brand-green)' : 'var(--text-primary)' }}>
-                    <ShieldCheck size={14} /> Pay at Reception
-                  </div>
-                  <div style={{ fontSize: '0.68rem', color: 'var(--slate-grey)', marginTop: '2px', fontWeight: 600 }}>
-                    Activate now, settle at desk
-                  </div>
-                </button>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '4px', lineHeight: 1.45, fontWeight: 600 }}>
+                Reserve your upgrade now with £0 online charge. Present your Digital Pass at Northwick Park Reception to complete payment and activate your {selectedUpgradePlan.name} perks &amp; +{selectedUpgradePlan.instantBonusPoints.toLocaleString()} bonus points.
               </div>
             </div>
+
+            {pendingRequest && (
+              <div
+                style={{
+                  marginBottom: '12px',
+                  padding: '9px 12px',
+                  borderRadius: '10px',
+                  background: '#fffbeb',
+                  border: '1px solid #fde68a',
+                  fontSize: '0.73rem',
+                  color: '#92400e',
+                  fontWeight: 700,
+                }}
+              >
+                Existing pending request ({pendingRequest.requested_tier} • {pendingRequest.reference_code}) will be replaced.
+              </div>
+            )}
+
+            {upgradeError && (
+              <div
+                style={{
+                  marginBottom: '12px',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#b91c1c',
+                  fontSize: '0.76rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  fontWeight: 600,
+                }}
+              >
+                <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                <span>{upgradeError}</span>
+              </div>
+            )}
 
             <div style={{ display: 'flex', gap: '8px' }}>
               <button
@@ -750,8 +813,8 @@ export function MembershipUpgrade() {
                 }}
               >
                 {upgrading
-                  ? 'Activating Tier...'
-                  : `Confirm ${selectedUpgradePlan.name} (£${selectedUpgradePlan.priceMonthly}/mo)`}
+                  ? 'Reserving Upgrade...'
+                  : `Reserve ${selectedUpgradePlan.name} — Pay at Reception`}
               </button>
               <button
                 type="button"

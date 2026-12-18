@@ -94,28 +94,10 @@ export function NotificationBellButton({ isAdminTheme = false }: { isAdminTheme?
     } catch {}
   }, []);
 
-  // Show in-app prompt modal asking user to allow required app permissions when inside the app
+  // Do not auto-ambush regular members with multi-permission popups right after sign-in;
+  // users can opt into live notifications anytime from the Notification Bell drawer.
   useEffect(() => {
-    if (!user || location.pathname === '/login') {
-      setShowPermissionPrompt(false);
-      return;
-    }
-
-    const currentNotifPerm = getBrowserNotificationPermission();
-    const alreadyAcceptedAll = localStorage.getItem('playgolf.app_permissions_prompt_done') === 'true';
-    const dismissedSession = sessionStorage.getItem('playgolf.notif_prompt_dismissed') === 'true';
-
-    if (alreadyAcceptedAll && currentNotifPerm === 'granted') {
-      setShowPermissionPrompt(false);
-      return;
-    }
-
-    if (!alreadyAcceptedAll && !dismissedSession) {
-      const timer = setTimeout(() => {
-        setShowPermissionPrompt(true);
-      }, 850);
-      return () => clearTimeout(timer);
-    }
+    setShowPermissionPrompt(false);
   }, [user, location.pathname]);
 
   useEffect(() => {
@@ -762,8 +744,8 @@ export function NotificationBellButton({ isAdminTheme = false }: { isAdminTheme?
                           <Smartphone size={15} />
                           <span>
                             {permission === 'granted'
-                              ? 'Lock-Screen Push Active'
-                              : 'Enable Lock-Screen Push Alerts'}
+                              ? 'Live Club Alerts Active'
+                              : 'Enable Live Club Alerts'}
                           </span>
                         </div>
                         <div style={{ fontSize: '0.75rem', color: '#cbd5e1', marginTop: '3px', lineHeight: 1.4 }}>

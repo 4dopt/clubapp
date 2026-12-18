@@ -6,12 +6,13 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import { adminApi } from './api';
+import { supabaseSignIn, supabaseSignOut } from './supabaseService';
+import { isAuthorizedAdminUser, isValidAdminSessionToken } from './utils/securityGuard';
 
 type AdminAuthState = {
   adminToken: string | null;
   loading: boolean;
-  signIn: (pin: string) => Promise<void>;
+  signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
 };
 
@@ -26,28 +27,33 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     try {
       const t = localStorage.getItem(KEY) || localStorage.getItem(TOKEN_KEY);
-      if (t) {
+      if (t && isValidAdminSessionToken(t)) {
         setAdminToken(t);
+      } else {
+        localStorage.removeItem(KEY);
       }
     } catch { /* ignore */ }
     finally { setLoading(false); }
   }, []);
 
-  const signIn = useCallback(async (pin: string) => {
-    const r = await adminApi.login(pin);
-    localStorage.setItem(KEY, r.admin_token);
-    localStorage.setItem(TOKEN_KEY, r.admin_token);
-    setAdminToken(r.admin_token);
+  const signIn = useCallback(async (email: string, password: string) => {
+    const res = await supabaseSignIn(email, password);
+    if (!isAuthorizedAdminUser(res.user.email, res.user.role)) {
+      await supabaseSignOut();
+      throw new Error('Access denied: Staff or Administrator credentials required.');
+    }
+    const tok = res.session?.access_token || '';
+    localStorage.setItem(KEY, tok);
+    localStorage.setItem(TOKEN_KEY, tok);
+    setAdminToken(tok);
   }, []);
 
   const signOut = useCallback(async () => {
-    if (adminToken) {
-      try { await adminApi.logout(adminToken); } catch { /* ignore */ }
-    }
+    await supabaseSignOut();
     localStorage.removeItem(KEY);
     localStorage.removeItem(TOKEN_KEY);
     setAdminToken(null);
-  }, [adminToken]);
+  }, []);
 
   const value = useMemo(() => ({ adminToken, loading, signIn, signOut }), [adminToken, loading, signIn, signOut]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

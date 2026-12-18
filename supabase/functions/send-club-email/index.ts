@@ -1,20 +1,55 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.49.1";
 
-const corsHeaders: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+const ALLOWED_ORIGINS = new Set([
+  "https://playgolfapp.co.uk",
+  "https://www.playgolfapp.co.uk",
+  "http://localhost:8081",
+  "http://localhost:8082",
+  "http://localhost:5173",
+]);
+
+function buildCorsHeaders(req: Request): Record<string, string> {
+  const origin = req.headers.get("Origin") || "";
+  const allowedOrigin = ALLOWED_ORIGINS.has(origin) ? origin : "https://playgolfapp.co.uk";
+  return {
+    "Access-Control-Allow-Origin": allowedOrigin,
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
+}
 
 const APP_BASE_URL = "https://playgolfapp.co.uk";
 const LOGO_URL = `${APP_BASE_URL}/playgolf-logo.png`;
+const CLUB_SUPPORT_EMAIL = "help@contact.playgolfapp.co.uk";
+const AUTHORIZED_ADMIN_EMAILS = new Set([
+  "jaybhoslay@gmail.com",
+  "help@contact.playgolfapp.co.uk",
+]);
+
+// Sliding-window per-user rate limit (max 10 emails per 5 minutes)
+const rateBuckets = new Map<string, number[]>();
+function checkUserEmailRateLimit(userId: string): boolean {
+  const now = Date.now();
+  const windowMs = 5 * 60 * 1000;
+  const recent = (rateBuckets.get(userId) || []).filter((ts) => now - ts < windowMs);
+  if (recent.length >= 10) {
+    rateBuckets.set(userId, recent);
+    return false;
+  }
+  recent.push(now);
+  rateBuckets.set(userId, recent);
+  return true;
+}
 
 type EmailType =
   | "booking_confirmation"
   | "booking_cancelled"
   | "reward_redemption"
-  | "welcome_member";
+  | "welcome_member"
+  | "support_inquiry"
+  | "tier_upgrade_request";
 
 interface EmailRequestPayload {
   type: EmailType;
@@ -152,7 +187,8 @@ function wrapPlayGolfLayout(opts: LayoutOptions): string {
               <div style="font-weight:700;color:#f8fafc;margin-bottom:4px;">
                 PlayGolf London &bull; Northwick Park
               </div>
-              <div>Watford Road, Harrow, HA1 3TZ, United Kingdom</div>
+              <div>280 Watford Road, Harrow, HA1 3TZ &bull; +44 20 8864 2020</div>
+              <div style="font-size:11px;color:#94a3b8;margin-top:2px;">Open 7 Days: 9:00 AM &ndash; 9:00 PM &bull; help@contact.playgolfapp.co.uk</div>
               <div style="margin-top:10px;font-size:11px;color:#64748b;">
                 <a href="${APP_BASE_URL}/dashboard" style="color:#6ee7b7;text-decoration:none;font-weight:600;">Digital Pass</a>
                 &nbsp;&bull;&nbsp;
@@ -192,11 +228,11 @@ function buildEmailContent(
     const partySize = escapeHtml(data.party_size || 1);
     const price = escapeHtml(data.price || "");
     const paymentStatus =
-      data.payment_status === "pay_at_desk"
-        ? "Pay on Arrival at Reception"
+      data.payment_status === "paid"
+        ? "Paid & Confirmed"
         : data.payment_status === "comp"
         ? "Complimentary Member Pass"
-        : "Paid & Confirmed";
+        : "Pay on Arrival at Reception";
     const notes = data.notes ? escapeHtml(data.notes) : "";
 
     const bodyHtml = `
@@ -421,6 +457,80 @@ function buildEmailContent(
     };
   }
 
+  if (type === "support_inquiry") {
+    const refCode = escapeHtml(data.reference_code || "PG-HELP");
+    const topic = escapeHtml(data.topic || "General Club Inquiry");
+    const message = escapeHtml(data.message || "");
+    const senderEmail = escapeHtml(data.sender_email || "");
+
+    const bodyHtml = `
+      <p style="margin:0 0 16px 0;font-size:15px;color:#0f172a;">
+        New member inquiry submitted via the <strong>PlayGolf Member Club</strong> app:
+      </p>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f8fafc;border:1px solid #cbd5e1;border-radius:14px;padding:16px 18px;margin-bottom:18px;font-size:13px;">
+        <tr>
+          <td style="padding:6px 0;color:#64748b;font-weight:600;">Ticket Ref</td>
+          <td style="padding:6px 0;color:#047857;font-weight:800;font-family:'Courier New',Courier,monospace;" align="right">${refCode}</td>
+        </tr>
+        <tr>
+          <td style="padding:6px 0;color:#64748b;font-weight:600;">Member</td>
+          <td style="padding:6px 0;color:#0f172a;font-weight:700;" align="right">${safeName} (${safeMemberId})</td>
+        </tr>
+        <tr>
+          <td style="padding:6px 0;color:#64748b;font-weight:600;">Reply-To Email</td>
+          <td style="padding:6px 0;color:#0f172a;font-weight:700;" align="right">${senderEmail}</td>
+        </tr>
+        <tr>
+          <td style="padding:6px 0;color:#64748b;font-weight:600;">Topic</td>
+          <td style="padding:6px 0;color:#0f172a;font-weight:700;" align="right">${topic}</td>
+        </tr>
+      </table>
+      <div style="background-color:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:16px;font-size:14px;color:#0f172a;white-space:pre-wrap;">${message}</div>
+    `;
+
+    return {
+      subject: `[Support ${String(data.reference_code || "PG-HELP")}] ${String(data.topic || "Member Inquiry")} — ${memberName}`,
+      html: wrapPlayGolfLayout({
+        preheader: `Member inquiry ${String(data.reference_code || "")} from ${memberName} (${String(data.sender_email || "")})`,
+        badgeText: "Member Support Desk",
+        heading: "New Club Support Inquiry",
+        subheading: `${String(data.topic || "General Inquiry")} • Ticket ${String(data.reference_code || "")}`,
+        bodyHtml,
+        ctaLabel: "Open Admin Console",
+        ctaUrl: `${APP_BASE_URL}/admin`,
+      }),
+    };
+  }
+
+  if (type === "tier_upgrade_request") {
+    const refCode = escapeHtml(data.reference_code || "PG-UPG");
+    const requestedTier = escapeHtml(data.requested_tier || "Gold");
+    const priceGbp = escapeHtml(data.price_gbp ?? "");
+
+    const bodyHtml = `
+      <p style="margin:0 0 16px 0;font-size:15px;color:#0f172a;">Hi <strong>${safeName}</strong>,</p>
+      <p style="margin:0 0 20px 0;color:#475569;">
+        Your request to upgrade your PlayGolf membership to <strong>${requestedTier} Tier</strong> has been reserved under reference <strong>${refCode}</strong>.
+      </p>
+      <div style="background-color:#fffbeb;border:1px solid #f59e0b;border-radius:14px;padding:16px 18px;margin-bottom:20px;font-size:13px;color:#78350f;">
+        <strong>Next Step — Pay at Reception:</strong> Present your Digital Club Pass (<strong>${safeMemberId}</strong>) or quote reference <strong>${refCode}</strong> at the Northwick Park reception desk (£${priceGbp}/month). Staff will activate your ${requestedTier} perks and welcome bonus points immediately upon payment.
+      </div>
+    `;
+
+    return {
+      subject: `Membership Upgrade Reserved: ${String(data.requested_tier || "PlayGolf")} Tier (${String(data.reference_code || "")})`,
+      html: wrapPlayGolfLayout({
+        preheader: `Complete your ${String(data.requested_tier || "")} Tier upgrade at Northwick Park Reception — Ref ${String(data.reference_code || "")}`,
+        badgeText: "Pay at Reception",
+        heading: `${String(data.requested_tier || "Club")} Tier Upgrade Reserved`,
+        subheading: `Reference ${String(data.reference_code || "")} • Pay on arrival at Club Reception`,
+        bodyHtml,
+        ctaLabel: "View My Digital Pass",
+        ctaUrl: `${APP_BASE_URL}/dashboard`,
+      }),
+    };
+  }
+
   // welcome_member
   const points = escapeHtml(data.points ?? 250);
   const tier = escapeHtml(data.tier || "Silver");
@@ -504,6 +614,8 @@ function buildEmailContent(
 }
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = buildCorsHeaders(req);
+
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -548,6 +660,8 @@ Deno.serve(async (req: Request) => {
     "booking_cancelled",
     "reward_redemption",
     "welcome_member",
+    "support_inquiry",
+    "tier_upgrade_request",
   ];
   if (!body?.type || !allowedTypes.includes(body.type)) {
     return new Response(JSON.stringify({ ok: false, error: "Invalid email template type" }), {
@@ -561,129 +675,124 @@ Deno.serve(async (req: Request) => {
   const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
   const authHeader = req.headers.get("Authorization") ?? "";
 
+  if (!authHeader) {
+    return new Response(
+      JSON.stringify({ ok: false, error: "Authentication required" }),
+      {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      }
+    );
+  }
+
   const anonClient = createClient(supabaseUrl, supabaseAnonKey, {
-    global: { headers: authHeader ? { Authorization: authHeader } : {} },
+    global: { headers: { Authorization: authHeader } },
   });
   const serviceClient = createClient(supabaseUrl, supabaseServiceKey);
 
-  let recipientEmail = "";
-  let memberName = String(body.data?.member_name || "");
-  let memberId = String(body.data?.member_id || "");
-
-  const { data: authData } = await anonClient.auth.getUser();
+  const { data: authData, error: authErr } = await anonClient.auth.getUser();
   const authUser = authData?.user ?? null;
 
-  let callerIsAdmin = false;
-  if (authUser) {
-    const { data: callerProfile } = await serviceClient
-      .from("profiles")
-      .select("role, email, name, member_id, suspended")
-      .eq("id", authUser.id)
-      .maybeSingle();
-
-    if (callerProfile?.suspended) {
-      return new Response(JSON.stringify({ ok: false, error: "Account suspended" }), {
-        status: 403,
+  if (authErr || !authUser) {
+    return new Response(
+      JSON.stringify({ ok: false, error: "Invalid or expired authentication token" }),
+      {
+        status: 401,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    callerIsAdmin =
-      callerProfile?.role === "admin" ||
-      callerProfile?.role === "staff" ||
-      (authUser.email || "").toLowerCase() === "jay@gmail.com";
-
-    if (!callerIsAdmin || (!body.user_id && !body.to_email) || body.user_id === authUser.id) {
-      recipientEmail = (authUser.email || callerProfile?.email || "").trim().toLowerCase();
-      memberName = memberName || callerProfile?.name || authUser.user_metadata?.name || "Member";
-      memberId = memberId || callerProfile?.member_id || authUser.user_metadata?.member_id || "PG-MEMBER";
-    }
+      }
+    );
   }
 
-  if (!recipientEmail) {
-    const targetUserId = (body.user_id || "").trim();
-    const requestedEmail = (body.to_email || "").trim().toLowerCase();
+  if (!checkUserEmailRateLimit(authUser.id)) {
+    return new Response(
+      JSON.stringify({ ok: false, error: "Email rate limit exceeded. Please try again shortly." }),
+      {
+        status: 429,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      }
+    );
+  }
 
-    if (!targetUserId) {
-      return new Response(
-        JSON.stringify({ ok: false, error: "Authenticated session or valid user_id required" }),
-        {
-          status: 401,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        }
-      );
-    }
+  const { data: callerProfile } = await serviceClient
+    .from("profiles")
+    .select("role, email, name, member_id, suspended")
+    .eq("id", authUser.id)
+    .maybeSingle();
 
-    const { data: profileRow } = await serviceClient
+  if (callerProfile?.suspended) {
+    return new Response(JSON.stringify({ ok: false, error: "Account suspended" }), {
+      status: 403,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+
+  const callerEmail = (authUser.email || callerProfile?.email || "").trim().toLowerCase();
+  const callerIsAdmin =
+    callerProfile?.role === "admin" ||
+    callerProfile?.role === "staff" ||
+    AUTHORIZED_ADMIN_EMAILS.has(callerEmail);
+
+  let recipientEmail = "";
+  let replyToEmail: string | undefined = undefined;
+  let memberName = String(body.data?.member_name || callerProfile?.name || authUser.user_metadata?.name || "Member");
+  let memberId = String(body.data?.member_id || callerProfile?.member_id || authUser.user_metadata?.member_id || "PG-MEMBER");
+
+  if (body.type === "support_inquiry") {
+    recipientEmail = CLUB_SUPPORT_EMAIL;
+    replyToEmail = String(body.data?.sender_email || callerEmail || "").trim().toLowerCase() || undefined;
+  } else if (callerIsAdmin && body.user_id && body.user_id !== authUser.id) {
+    const { data: targetProfile } = await serviceClient
       .from("profiles")
       .select("id, email, name, member_id, suspended")
-      .eq("id", targetUserId)
+      .eq("id", body.user_id.trim())
       .maybeSingle();
 
-    let resolvedRow: {
-      id: string;
-      email: string;
-      name?: string;
-      member_id?: string;
-      suspended?: boolean;
-    } | null = profileRow;
-
-    if (!resolvedRow) {
-      const { data: legacyRow } = await serviceClient
-        .from("users")
-        .select("id, email, name, member_id, suspended")
-        .eq("id", targetUserId)
-        .maybeSingle();
-      resolvedRow = legacyRow;
-    }
-
-    if (!resolvedRow || !resolvedRow.email) {
-      return new Response(JSON.stringify({ ok: false, error: "Member record not found" }), {
+    if (!targetProfile || !targetProfile.email) {
+      return new Response(JSON.stringify({ ok: false, error: "Target member email not found" }), {
         status: 404,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+    recipientEmail = targetProfile.email.trim().toLowerCase();
+    memberName = String(body.data?.member_name || targetProfile.name || "Member");
+    memberId = String(body.data?.member_id || targetProfile.member_id || "PG-MEMBER");
+  } else {
+    // Non-admin users can ONLY send transactional emails to their own verified email address
+    recipientEmail = callerEmail;
+  }
 
-    if (resolvedRow.suspended) {
-      return new Response(JSON.stringify({ ok: false, error: "Account suspended" }), {
-        status: 403,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    const dbEmail = resolvedRow.email.trim().toLowerCase();
-    if (!callerIsAdmin && requestedEmail && requestedEmail !== dbEmail) {
-      return new Response(JSON.stringify({ ok: false, error: "Recipient email mismatch" }), {
-        status: 403,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    recipientEmail = dbEmail;
-    memberName = memberName || resolvedRow.name || "Member";
-    memberId = memberId || resolvedRow.member_id || "PG-MEMBER";
+  if (!recipientEmail) {
+    return new Response(JSON.stringify({ ok: false, error: "Unable to resolve recipient email" }), {
+      status: 400,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
   }
 
   const { subject, html } = buildEmailContent(
     body.type,
     memberName,
     memberId,
-    body.data ?? {}
+    { ...(body.data ?? {}), sender_email: replyToEmail || callerEmail }
   );
 
   try {
+    const resendPayload: Record<string, unknown> = {
+      from: fromEmail,
+      to: [recipientEmail],
+      subject,
+      html,
+    };
+    if (replyToEmail) {
+      resendPayload.reply_to = replyToEmail;
+    }
+
     const resendRes = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${resendApiKey}`,
       },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: [recipientEmail],
-        subject,
-        html,
-      }),
+      body: JSON.stringify(resendPayload),
     });
 
     const resendData = await resendRes.json().catch(() => ({}));

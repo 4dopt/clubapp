@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   User as UserIcon,
   Mail,
@@ -13,22 +13,80 @@ import {
   ArrowUpRight,
   HelpCircle,
   BookOpen,
-  MessageCircle,
+  Phone,
   Sparkles,
   Percent,
   Zap,
   ChevronRight,
+  Download,
+  Trash2,
+  FileText,
+  Lock,
 } from 'lucide-react';
 import { useAuth } from '../auth';
 import { api, Transaction } from '../api';
+import { getStoredBookings } from '../bookingsStore';
+import { deleteOwnAccountInSupabase } from '../supabaseService';
 import { QrModal } from '../components/QrModal';
 import { resolveCardVisualTier } from '../components/MembershipCard';
 
 export function Profile() {
   const { user, token, signOut, refresh } = useAuth();
+  const navigate = useNavigate();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
   const [showQrModal, setShowQrModal] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
+  const handleExportMyData = () => {
+    if (!user) return;
+    const myBookings = getStoredBookings().filter(
+      (b) => b.user_id === user.id || b.user_member_id === user.member_id
+    );
+    const payload = {
+      exported_at: new Date().toISOString(),
+      club: 'PlayGolf London — Northwick Park',
+      profile: {
+        id: user.id,
+        member_id: user.member_id,
+        name: user.name,
+        email: user.email,
+        tier: user.tier,
+        points: user.points,
+        points_ytd: user.points_ytd,
+        created_at: user.created_at,
+      },
+      bookings: myBookings,
+      transactions,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `playgolf-member-data-${user.member_id || 'export'}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') return;
+    setDeletingAccount(true);
+    setDeleteError('');
+    try {
+      await deleteOwnAccountInSupabase();
+      await signOut();
+      navigate('/login', { replace: true });
+    } catch (err: any) {
+      setDeleteError(
+        err?.message || 'Unable to delete account automatically. Please email help@contact.playgolfapp.co.uk.'
+      );
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
 
   useEffect(() => {
     refresh().catch(() => {});
@@ -401,11 +459,13 @@ export function Profile() {
               <Calendar size={15} /> Joined Club
             </span>
             <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
-              {new Date(user.created_at || '2026-01-01').toLocaleDateString(undefined, {
-                month: 'short',
-                day: 'numeric',
-                year: 'numeric',
-              })}
+              {user.created_at
+                ? new Date(user.created_at).toLocaleDateString('en-GB', {
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric',
+                  })
+                : 'Active Member'}
             </span>
           </div>
         </div>
@@ -437,7 +497,7 @@ export function Profile() {
               border: '1px solid #a7f3d0',
             }}
           >
-            24/7 Concierge
+            9am–9pm Daily
           </span>
         </div>
 
@@ -489,12 +549,10 @@ export function Profile() {
           <ChevronRight size={18} color="var(--slate-grey)" />
         </Link>
 
-        {/* WhatsApp & Email Quick Contacts */}
+        {/* Telephone & Email Quick Contacts */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
           <a
-            href="https://wa.me/442089086500?text=Hello%20PlayGolf%20Northwick%20Park%2C%20I%20am%20a%20member%20and%20need%20assistance"
-            target="_blank"
-            rel="noopener noreferrer"
+            href="tel:+442088642020"
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -511,7 +569,7 @@ export function Profile() {
               boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
             }}
           >
-            <MessageCircle size={15} /> WhatsApp Support
+            <Phone size={15} /> Call Club Desk
           </a>
 
           <Link
@@ -531,7 +589,7 @@ export function Profile() {
               textDecoration: 'none',
             }}
           >
-            <Mail size={15} /> Email Form
+            <Mail size={15} /> Email Support
           </Link>
         </div>
       </div>
@@ -642,6 +700,189 @@ export function Profile() {
               </span>
             </div>
           ))
+        )}
+      </div>
+
+      {/* UK GDPR Privacy, Legal & Self-Service Account Controls */}
+      <div
+        style={{
+          marginTop: '16px',
+          background: '#ffffff',
+          border: '1px solid var(--border-color)',
+          borderRadius: 'var(--radius-lg)',
+          padding: '18px 16px',
+          boxShadow: 'var(--shadow-sm)',
+        }}
+      >
+        <h3
+          style={{
+            fontSize: '0.95rem',
+            fontWeight: 800,
+            color: 'var(--text-primary)',
+            margin: '0 0 10px 0',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+          }}
+        >
+          <Lock size={16} style={{ color: 'var(--brand-green)' }} /> Privacy, Legal &amp; Data Rights
+        </h3>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '10px' }}>
+          <Link
+            to="/privacy"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '6px',
+              padding: '10px 8px',
+              borderRadius: '10px',
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-color)',
+              color: 'var(--text-primary)',
+              fontSize: '0.76rem',
+              fontWeight: 700,
+              textDecoration: 'none',
+            }}
+          >
+            <ShieldCheck size={14} color="var(--brand-green)" /> Privacy Policy
+          </Link>
+          <Link
+            to="/terms"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '6px',
+              padding: '10px 8px',
+              borderRadius: '10px',
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-color)',
+              color: 'var(--text-primary)',
+              fontSize: '0.76rem',
+              fontWeight: 700,
+              textDecoration: 'none',
+            }}
+          >
+            <FileText size={14} color="var(--brand-green)" /> Terms of Service
+          </Link>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+          <button
+            type="button"
+            onClick={handleExportMyData}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '6px',
+              padding: '10px 8px',
+              borderRadius: '10px',
+              background: '#ffffff',
+              border: '1px solid var(--border-color)',
+              color: 'var(--text-secondary)',
+              fontSize: '0.75rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            <Download size={14} /> Export My Data
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowDeleteConfirm((v) => !v);
+              setDeleteConfirmText('');
+              setDeleteError('');
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '6px',
+              padding: '10px 8px',
+              borderRadius: '10px',
+              background: '#fef2f2',
+              border: '1px solid #fecaca',
+              color: '#dc2626',
+              fontSize: '0.75rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            <Trash2 size={14} /> Delete Account
+          </button>
+        </div>
+
+        {showDeleteConfirm && (
+          <div
+            style={{
+              marginTop: '12px',
+              padding: '14px',
+              borderRadius: '12px',
+              background: '#fef2f2',
+              border: '1px solid #fca5a5',
+            }}
+          >
+            <div style={{ fontSize: '0.8rem', fontWeight: 800, color: '#991b1b', marginBottom: '4px' }}>
+              Permanently Delete Your PlayGolf Account?
+            </div>
+            <p style={{ fontSize: '0.74rem', color: '#7f1d1d', margin: '0 0 10px 0', lineHeight: 1.45 }}>
+              This permanently erases your member profile ({user.member_id}), loyalty points balance ({currentPoints.toLocaleString()} PTS), bookings, and vouchers. Type <strong>DELETE</strong> below to confirm:
+            </p>
+            <input
+              type="text"
+              value={deleteConfirmText}
+              onChange={(e) => setDeleteConfirmText(e.target.value)}
+              placeholder="Type DELETE to confirm"
+              className="form-input"
+              style={{ marginBottom: '10px', background: '#ffffff', fontSize: '0.82rem' }}
+            />
+            {deleteError && (
+              <div style={{ fontSize: '0.74rem', color: '#b91c1c', fontWeight: 700, marginBottom: '8px' }}>
+                {deleteError}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                disabled={deletingAccount || deleteConfirmText.trim().toUpperCase() !== 'DELETE'}
+                onClick={handleDeleteAccount}
+                style={{
+                  flex: 1,
+                  height: '40px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: deleteConfirmText.trim().toUpperCase() === 'DELETE' ? '#dc2626' : '#fca5a5',
+                  color: '#ffffff',
+                  fontSize: '0.78rem',
+                  fontWeight: 800,
+                  cursor: deleteConfirmText.trim().toUpperCase() === 'DELETE' ? 'pointer' : 'not-allowed',
+                }}
+              >
+                {deletingAccount ? 'Deleting Account...' : 'Permanently Erase Account'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(false)}
+                style={{
+                  height: '40px',
+                  padding: '0 14px',
+                  borderRadius: '10px',
+                  border: '1px solid var(--border-color)',
+                  background: '#ffffff',
+                  color: 'var(--text-secondary)',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
         )}
       </div>
 

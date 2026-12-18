@@ -798,7 +798,7 @@ export function AdminRewards() {
                         {red.reward_title}
                       </h4>
                       <div style={{ fontSize: '0.82rem', color: '#475569', marginTop: '4px' }}>
-                        Member: <strong style={{ color: '#0f172a' }}>{red.user_name || 'Alex Morgan'}</strong> ({red.user_member_id || 'PG-2445B5'}) •{' '}
+                        Member: <strong style={{ color: '#0f172a' }}>{red.user_name || 'Club Member'}</strong> ({red.user_member_id || 'PG-MEMBER'}) •{' '}
                         {new Date(red.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                       </div>
                     </div>

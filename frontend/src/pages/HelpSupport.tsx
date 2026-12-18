@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -20,8 +20,12 @@ import {
   Ticket,
   QrCode,
   ShieldCheck,
+  AlertCircle,
 } from 'lucide-react';
 import { useAuth } from '../auth';
+import { supabase } from '../supabase';
+import { secureRandomHex } from '../supabaseService';
+import { sendSupportInquiryEmail } from '../emailService';
 
 interface FaqItem {
   id: string;
@@ -45,7 +49,21 @@ export function HelpSupport() {
   const [formSubject, setFormSubject] = useState('');
   const [formMessage, setFormMessage] = useState('');
   const [formSubmitted, setFormSubmitted] = useState(false);
+  const [formSubmitting, setFormSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
   const [ticketRef, setTicketRef] = useState('');
+
+  useEffect(() => {
+    if (location.hash === '#contact') {
+      const el = document.getElementById('contact');
+      if (el) {
+        setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
+      }
+    }
+  }, [location.hash]);
+
+  const currentHour = new Date().getHours();
+  const isClubOpenNow = currentHour >= 9 && currentHour < 21;
 
   const faqs: FaqItem[] = [
     {
@@ -54,7 +72,7 @@ export function HelpSupport() {
       icon: <Award size={16} color="#d97706" />,
       question: 'How do I earn loyalty points on my visits?',
       answer:
-        'You earn 10 points for every £1 spent across PlayGolf Northwick Park—including Driving Range ball buckets, 9-Hole green fees, Putt Crazy minigolf, Interactive AR Darts, and Clubhouse food & drinks. Simply present your digital QR pass at reception or the till before paying.',
+        'You earn 100 points per visit checked in at reception (or 200 points during Quiet-Time off-peak hours), plus 5 points for every £1 spent across PlayGolf Northwick Park—including Driving Range ball buckets, 9-Hole green fees, Putt Crazy minigolf, Interactive AR Darts, and Clubhouse food & drinks. Simply present your digital QR pass at reception or the till.',
     },
     {
       id: 'faq_2',
@@ -86,7 +104,7 @@ export function HelpSupport() {
       icon: <Ticket size={16} color="#7c3aed" />,
       question: 'Can I book corporate events, societies, or kids birthday parties?',
       answer:
-        'Yes! Navigate to the Booking tab and tap "Private & Corporate Events". We offer turnkey packages combining Range Bays, Putt Crazy, AR Darts, and Clubhouse pizza or BBQ buffets from £45/person. For kids parties, turnkey minigolf & pizza packages can be booked in 60 seconds.',
+        'Yes! Navigate to the Booking tab and tap "Private & Corporate Events". We offer turnkey packages combining Range Bays, Putt Crazy, AR Darts, and Clubhouse pizza or BBQ buffets from £35/person. For kids parties, turnkey minigolf & pizza packages can be reserved in-app with payment settled at reception.',
     },
     {
       id: 'faq_6',
@@ -122,15 +140,54 @@ export function HelpSupport() {
     return matchesCategory && matchesSearch;
   });
 
-  const handleSubmitForm = (e: React.FormEvent) => {
+  const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formMessage.trim()) return;
 
-    const ref = `PG-${Math.floor(1000 + Math.random() * 9000)}`;
-    setTicketRef(ref);
-    setFormSubmitted(true);
-    setFormMessage('');
-    setFormSubject('');
+    setFormSubmitting(true);
+    setFormError('');
+    const ref = `PG-${secureRandomHex(3)}`;
+    const fullTopic = formSubject.trim() ? `${formCategory}: ${formSubject.trim()}` : formCategory;
+    const memberName = user?.name || 'Club Member';
+    const memberEmail = user?.email || '';
+
+    try {
+      const [{ error: dbErr }, emailSent] = await Promise.all([
+        supabase.from('support_tickets').insert({
+          reference_code: ref,
+          user_id: user?.id || null,
+          name: memberName,
+          email: memberEmail,
+          member_id: user?.member_id || null,
+          topic: fullTopic.slice(0, 120),
+          message: formMessage.trim().slice(0, 4000),
+          status: 'open',
+        }),
+        sendSupportInquiryEmail({
+          reference_code: ref,
+          member_name: memberName,
+          member_id: user?.member_id,
+          sender_email: memberEmail,
+          topic: fullTopic,
+          message: formMessage.trim(),
+        }),
+      ]);
+
+      if (dbErr && !emailSent) {
+        throw new Error('Could not send support message right now. Please email help@contact.playgolfapp.co.uk directly.');
+      }
+
+      setTicketRef(ref);
+      setFormSubmitted(true);
+      setFormMessage('');
+      setFormSubject('');
+    } catch (err: any) {
+      setFormError(
+        err?.message || 'Unable to submit support message right now. Please email help@contact.playgolfapp.co.uk directly.'
+      );
+    } finally {
+      setFormSubmitting(false);
+    }
   };
 
   return (
@@ -183,11 +240,11 @@ export function HelpSupport() {
               width: '6px',
               height: '6px',
               borderRadius: '50%',
-              background: '#10b981',
-              boxShadow: '0 0 6px #10b981',
+              background: isClubOpenNow ? '#10b981' : '#f59e0b',
+              boxShadow: isClubOpenNow ? '0 0 6px #10b981' : 'none',
             }}
           />
-          Live Support
+          {isClubOpenNow ? 'Club Desk Open' : '9am–9pm Daily'}
         </span>
       </div>
 
@@ -265,11 +322,9 @@ export function HelpSupport() {
         </h3>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '10px' }}>
-          {/* WhatsApp Action Card */}
+          {/* Direct Support Email Card */}
           <a
-            href="https://wa.me/442089086500?text=Hello%20PlayGolf%20Northwick%20Park%2C%20I%20am%20a%20member%20and%20need%20assistance"
-            target="_blank"
-            rel="noopener noreferrer"
+            href="mailto:help@contact.playgolfapp.co.uk?subject=PlayGolf%20Member%20Support%20Enquiry"
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -299,11 +354,11 @@ export function HelpSupport() {
               </div>
               <div>
                 <div style={{ fontSize: '0.92rem', fontWeight: 800 }}>
-                  WhatsApp Live Chat
+                  Email Member Desk
                 </div>
                 <div style={{ fontSize: '0.72rem', color: '#bbf7d0', display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#4ade80' }} />
-                  +44 (0)20 8908 6500 • Replies in mins
+                  help@contact.playgolfapp.co.uk
                 </div>
               </div>
             </div>
@@ -317,13 +372,13 @@ export function HelpSupport() {
                 borderRadius: '999px',
               }}
             >
-              Chat Now
+              Email Us
             </span>
           </a>
 
           {/* Telephone Call Card */}
           <a
-            href="tel:+442089086500"
+            href="tel:+442088642020"
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -343,7 +398,7 @@ export function HelpSupport() {
                   Reception Telephone
                 </div>
                 <div style={{ fontSize: '0.72rem', color: 'var(--slate-grey)' }}>
-                  020 8908 6500 (Mon–Sun Open)
+                  +44 20 8864 2020 (Open 7 Days, 9:00 AM – 9:00 PM)
                 </div>
               </div>
             </div>
@@ -545,10 +600,10 @@ export function HelpSupport() {
           >
             <CheckCircle2 size={32} color="#16a34a" style={{ margin: '0 auto 8px auto' }} />
             <h4 style={{ fontSize: '1.02rem', fontWeight: 800, color: '#166534', margin: '0 0 4px 0' }}>
-              Message Received! Reference: {ticketRef}
+              Message Sent! Reference: {ticketRef}
             </h4>
             <p style={{ fontSize: '0.78rem', color: '#15803d', margin: '0 0 14px 0', lineHeight: 1.45 }}>
-              Thank you, {user?.name}. A copy of your inquiry has been routed to Northwick Park member services.
+              Thank you, {user?.name}. Your inquiry has been delivered to <strong>help@contact.playgolfapp.co.uk</strong>.
             </p>
             <button
               type="button"
@@ -706,9 +761,29 @@ export function HelpSupport() {
               />
             </div>
 
+            {formError && (
+              <div
+                style={{
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#b91c1c',
+                  borderRadius: '10px',
+                  padding: '10px 12px',
+                  fontSize: '0.78rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                }}
+              >
+                <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                <span>{formError}</span>
+              </div>
+            )}
+
             <button
               type="submit"
               className="btn-primary"
+              disabled={formSubmitting}
               style={{
                 height: '44px',
                 fontSize: '0.84rem',
@@ -721,7 +796,7 @@ export function HelpSupport() {
                 cursor: 'pointer',
               }}
             >
-              <Send size={15} /> Submit Support Request
+              <Send size={15} /> {formSubmitting ? 'Sending to Club Desk...' : 'Submit Support Request'}
             </button>
           </form>
         )}
@@ -754,7 +829,7 @@ export function HelpSupport() {
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', paddingTop: '6px', borderTop: '1px solid var(--border-color)' }}>
           <Clock size={16} color="#d97706" style={{ flexShrink: 0, marginTop: '2px' }} />
           <div>
-            <strong>Opening Hours:</strong> Mon–Fri: 09:00 – 22:00 | Sat–Sun: 08:00 – 21:00
+            <strong>Opening Hours:</strong> 9:00 AM – 9:00 PM (Open 7 Days a Week)
           </div>
         </div>
       </div>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -11,9 +11,12 @@ import {
   Award,
   RotateCcw,
   ClipboardList,
+  AlertCircle,
 } from 'lucide-react';
 import { useAuth } from '../auth';
-import { BookingItem, createBooking } from '../bookingsStore';
+import { resolveCardVisualTier } from '../components/MembershipCard';
+import { BookingItem, createBooking, getTierBookingDiscountRate } from '../bookingsStore';
+import { fetchBookedSlotCountsFromSupabase } from '../supabaseService';
 import { BookingPassModal } from '../components/BookingPassModal';
 import { FoodUpsellStep, SelectedUpsellOrder } from '../components/FoodUpsellStep';
 
@@ -52,7 +55,7 @@ const PACKAGES = [
   },
 ];
 
-const QUICK_TIMES = ['10:00', '11:30', '13:00', '14:30', '16:00', '17:30', '19:00', '21:00'];
+const QUICK_TIMES = ['09:30', '11:00', '12:30', '14:00', '15:30', '17:00', '18:30', '20:00'];
 
 export function BookingPuttCrazy() {
   const navigate = useNavigate();
@@ -64,22 +67,46 @@ export function BookingPuttCrazy() {
   const accentSoft = '#fffbeb';
   const accentBorder = '#fde68a';
 
+  const todayIso = new Date().toISOString().split('T')[0];
   const [selectedPkgId, setSelectedPkgId] = useState<string>('family');
-  const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
-  const [selectedTime, setSelectedTime] = useState<string>('14:30');
+  const [selectedDate, setSelectedDate] = useState<string>(todayIso);
+  const [selectedTime, setSelectedTime] = useState<string>('14:00');
   const [timeError, setTimeError] = useState<string>('');
+  const [bookingError, setBookingError] = useState<string>('');
+  const [slotCounts, setSlotCounts] = useState<Record<string, number>>({});
   const [notes, setNotes] = useState<string>('');
   const [showUpsellStep, setShowUpsellStep] = useState<boolean>(false);
   const [upsellSummary, setUpsellSummary] = useState<string>('');
   const [createdBooking, setCreatedBooking] = useState<BookingItem | null>(null);
   const [passModalBooking, setPassModalBooking] = useState<BookingItem | null>(null);
 
+  useEffect(() => {
+    fetchBookedSlotCountsFromSupabase('putt-crazy', selectedDate)
+      .then(setSlotCounts)
+      .catch(() => setSlotCounts({}));
+  }, [selectedDate]);
+
   const activePkg = PACKAGES.find((p) => p.id === selectedPkgId) || PACKAGES[2];
+  const visualTier = user ? resolveCardVisualTier(user) : 'Green';
+  const discountRate = getTierBookingDiscountRate(visualTier);
+  const discountPct = Math.round(discountRate * 100);
+  const discountedPkgPrice = Number((activePkg.price * (1 - discountRate)).toFixed(2));
+
+  const isPastTimeToday = (val: string, dateStr: string) => {
+    if (dateStr !== todayIso) return false;
+    const now = new Date();
+    const nowHm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    return val <= nowHm;
+  };
 
   const handleTimeChange = (val: string) => {
     setSelectedTime(val);
-    if (val < '10:00' || val > '21:00') {
-      setTimeError('Please select a time between 10:00 AM and 09:00 PM.');
+    if (val < '09:00' || val > '20:00') {
+      setTimeError('Please select a tee-off time between 09:00 AM and 08:00 PM (club closes at 09:00 PM).');
+    } else if (isPastTimeToday(val, selectedDate)) {
+      setTimeError('Selected time has already passed today. Please choose a later slot or future date.');
+    } else if ((slotCounts[val] || 0) >= 6) {
+      setTimeError('This Putt Crazy slot is fully booked. Please select another time.');
     } else {
       setTimeError('');
     }
@@ -87,16 +114,36 @@ export function BookingPuttCrazy() {
 
   const handleBookSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (selectedTime < '10:00' || selectedTime > '21:00') {
-      setTimeError('Please select a time between 10:00 AM and 09:00 PM.');
+    setBookingError('');
+    if (selectedDate < todayIso) {
+      setTimeError('Bookings cannot be made in the past.');
+      return;
+    }
+    if (selectedTime < '09:00' || selectedTime > '20:00') {
+      setTimeError('Please select a tee-off time between 09:00 AM and 08:00 PM (club closes at 09:00 PM).');
+      return;
+    }
+    if (isPastTimeToday(selectedTime, selectedDate)) {
+      setTimeError('Selected time has already passed today. Please choose a later slot or future date.');
+      return;
+    }
+    if ((slotCounts[selectedTime] || 0) >= 6) {
+      setTimeError('This Putt Crazy slot is fully booked. Please select another time.');
       return;
     }
     setShowUpsellStep(true);
   };
 
   const handleFinalizeBooking = (upsellOrder: SelectedUpsellOrder) => {
+    if (!user) {
+      setBookingError('Please sign in to complete your reservation.');
+      setShowUpsellStep(false);
+      return;
+    }
+
     const combinedNotes = [
       `${activePkg.label} (2 Course Laps Included)`,
+      discountPct > 0 ? `${visualTier} Tier Discount: -${discountPct}% Applied` : '',
       'Includes Scorecard, Pencils & Age-Colored Putters',
       upsellOrder.summaryText,
       notes.trim(),
@@ -104,28 +151,33 @@ export function BookingPuttCrazy() {
       .filter(Boolean)
       .join(' • ');
 
-    const finalAmount = activePkg.price + upsellOrder.upsellTotal;
+    const finalAmount = discountedPkgPrice + upsellOrder.upsellTotal;
     setUpsellSummary(upsellOrder.summaryText);
 
-    const newBk = createBooking({
-      user_id: user?.id || 'usr_member_1',
-      user_name: user?.name || 'Alex Morgan',
-      user_member_id: user?.member_id || 'PG-2445B5',
-      member_tier: user?.tier || 'Silver',
-      activity_id: 'putt-crazy',
-      activity_name: 'Putt Crazy Adventure Minigolf',
-      date: selectedDate,
-      time: selectedTime,
-      duration: '2 Course Laps',
-      party_size: activePkg.pax,
-      bay_assignment: 'Putt Crazy Course',
-      payment_status: 'paid',
-      price: `£${finalAmount.toFixed(2)}`,
-      notes: combinedNotes,
-    });
+    try {
+      const newBk = createBooking({
+        user_id: user.id,
+        user_name: user.name,
+        user_member_id: user.member_id,
+        member_tier: user.tier || 'Silver',
+        activity_id: 'putt-crazy',
+        activity_name: 'Putt Crazy Adventure Minigolf',
+        date: selectedDate,
+        time: selectedTime,
+        duration: '2 Course Laps',
+        party_size: activePkg.pax,
+        bay_assignment: 'Putt Crazy Course',
+        payment_status: 'pay_at_desk',
+        price: `£${finalAmount.toFixed(2)}`,
+        notes: combinedNotes,
+      });
 
-    setShowUpsellStep(false);
-    setCreatedBooking(newBk);
+      setShowUpsellStep(false);
+      setCreatedBooking(newBk);
+    } catch (err: any) {
+      setShowUpsellStep(false);
+      setBookingError(err?.message || 'Unable to create booking. Please check your active booking limits.');
+    }
   };
 
   return (
@@ -286,7 +338,7 @@ export function BookingPuttCrazy() {
               <span style={{ color: accent, fontWeight: 800 }}>{createdBooking.date} at {createdBooking.time}</span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>Pass & Total:</span>
+              <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>Pay at Reception:</span>
               <span style={{ color: 'var(--text-primary)', fontWeight: 800 }}>{activePkg.label} ({createdBooking.price})</span>
             </div>
             {upsellSummary && (
@@ -461,8 +513,12 @@ export function BookingPuttCrazy() {
               <input
                 type="date"
                 className="form-input"
+                min={todayIso}
                 value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
+                onChange={(e) => {
+                  setSelectedDate(e.target.value);
+                  setTimeError('');
+                }}
                 required
               />
             </div>
@@ -473,15 +529,15 @@ export function BookingPuttCrazy() {
                   <Clock size={15} color={accent} /> 3. Select Custom Time
                 </label>
                 <span style={{ fontSize: '0.72rem', fontWeight: 700, color: accent }}>
-                  Available: 10:00 AM – 9:00 PM
+                  Available: 9:00 AM – 8:00 PM
                 </span>
               </div>
 
               <input
                 type="time"
                 className="form-input"
-                min="10:00"
-                max="21:00"
+                min="09:00"
+                max="20:00"
                 value={selectedTime}
                 onChange={(e) => handleTimeChange(e.target.value)}
                 required
@@ -498,27 +554,32 @@ export function BookingPuttCrazy() {
                 </div>
               )}
 
-              {/* Quick Preset Chips between 10 AM and 9 PM */}
+              {/* Quick Preset Chips between 9:30 AM and 8 PM */}
               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                 {QUICK_TIMES.map((t) => {
                   const active = selectedTime === t;
+                  const isFull = (slotCounts[t] || 0) >= 6;
+                  const isPast = isPastTimeToday(t, selectedDate);
+                  const disabled = isFull || isPast;
                   return (
                     <button
                       type="button"
                       key={t}
+                      disabled={disabled}
                       onClick={() => handleTimeChange(t)}
                       style={{
                         padding: '6px 10px',
                         borderRadius: '999px',
                         border: active ? `1.5px solid ${accent}` : '1px solid var(--border-color)',
-                        background: active ? accentSoft : 'var(--bg-subtle)',
-                        color: active ? accent : 'var(--text-secondary)',
+                        background: disabled ? '#f1f5f9' : active ? accentSoft : 'var(--bg-subtle)',
+                        color: disabled ? '#94a3b8' : active ? accent : 'var(--text-secondary)',
                         fontWeight: 700,
                         fontSize: '0.74rem',
-                        cursor: 'pointer',
+                        cursor: disabled ? 'not-allowed' : 'pointer',
+                        opacity: disabled ? 0.65 : 1,
                       }}
                     >
-                      {t}
+                      {t}{isFull ? ' (Full)' : ''}
                     </button>
                   );
                 })}
@@ -536,6 +597,44 @@ export function BookingPuttCrazy() {
               />
             </div>
 
+            {discountPct > 0 && (
+              <div
+                style={{
+                  marginBottom: '12px',
+                  padding: '8px 12px',
+                  borderRadius: '10px',
+                  background: '#ecfdf5',
+                  border: '1px solid #a7f3d0',
+                  color: '#047857',
+                  fontSize: '0.76rem',
+                  fontWeight: 800,
+                }}
+              >
+                ★ {visualTier} Tier Perk: {discountPct}% member discount applied (£{activePkg.price.toFixed(2)} → £{discountedPkgPrice.toFixed(2)})
+              </div>
+            )}
+
+            {bookingError && (
+              <div
+                style={{
+                  marginBottom: '12px',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#b91c1c',
+                  fontSize: '0.78rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  fontWeight: 600,
+                }}
+              >
+                <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                <span>{bookingError}</span>
+              </div>
+            )}
+
             <button
               type="submit"
               className="btn-primary"
@@ -548,7 +647,7 @@ export function BookingPuttCrazy() {
                 boxShadow: '0 4px 14px rgba(217, 119, 6, 0.25)',
               }}
             >
-              Confirm Putt Crazy Booking (£{activePkg.price.toFixed(2)})
+              Reserve Putt Crazy — Pay at Reception (£{discountedPkgPrice.toFixed(2)})
             </button>
           </div>
         </form>

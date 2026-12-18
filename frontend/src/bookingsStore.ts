@@ -1,6 +1,7 @@
 import {
   fetchBookingsFromSupabase,
   saveBookingToSupabase,
+  secureRandomHex,
   updateBookingStatusInSupabase,
 } from './supabaseService';
 import { validateBookingAntiAbuse, computeQrSignature, verifyQrSignature } from './utils/securityGuard';
@@ -191,7 +192,16 @@ export const ACTIVITY_METADATA: Record<
   },
 };
 
-const todayStr = new Date().toISOString().split('T')[0];
+export function getCurrentIsoDate(): string {
+  return new Date().toISOString().split('T')[0];
+}
+
+export function getTierBookingDiscountRate(tier?: string | null): number {
+  if (tier === 'Platinum') return 0.25;
+  if (tier === 'Gold') return 0.15;
+  if (tier === 'Silver') return 0.10;
+  return 0;
+}
 
 export function enrichBookingItem(b: BookingItem): BookingItem {
   const meta = ACTIVITY_METADATA[b.activity_id];
@@ -200,7 +210,7 @@ export function enrichBookingItem(b: BookingItem): BookingItem {
     duration: b.duration || meta?.defaultDuration || '60 mins',
     party_size: b.party_size || (b.notes?.includes('6') ? 6 : b.notes?.includes('4') ? 4 : b.notes?.includes('2') ? 2 : 1),
     bay_assignment: b.bay_assignment || meta?.defaultBay || 'Assigned at Reception',
-    payment_status: b.payment_status || 'paid',
+    payment_status: b.payment_status || 'pay_at_desk',
     member_tier: b.member_tier || 'Silver',
     price: b.price || meta?.defaultPrice || '£20.00',
   };
@@ -303,6 +313,7 @@ export async function syncBookingsFromSupabase(): Promise<BookingItem[]> {
     );
 
     localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    window.dispatchEvent(new Event('playgolf-bookings-updated'));
     return merged;
   } catch {
     return localList;
@@ -339,12 +350,12 @@ export function createBooking(params: {
     throw new Error(abuseCheck.reason || 'Booking limit reached.');
   }
 
-  const randomNum = Math.floor(100000 + Math.random() * 900000);
+  const randomCode = secureRandomHex(3);
   const meta = ACTIVITY_METADATA[params.activity_id];
 
   const newBk: BookingItem = {
-    id: 'bk_' + Date.now(),
-    booking_code: `PG-BK${randomNum}`,
+    id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'bk_' + Date.now(),
+    booking_code: `PG-BK${randomCode}`,
     user_id: params.user_id,
     user_name: params.user_name,
     user_member_id: params.user_member_id,
@@ -356,7 +367,7 @@ export function createBooking(params: {
     duration: params.duration || meta?.defaultDuration || '60 mins',
     party_size: params.party_size || 2,
     bay_assignment: params.bay_assignment || meta?.defaultBay || 'Assigned at Reception',
-    payment_status: params.payment_status || 'paid',
+    payment_status: params.payment_status || 'pay_at_desk',
     price: params.price || meta?.defaultPrice || '£25.00',
     status: 'confirmed',
     notes: params.notes || '',
@@ -466,7 +477,7 @@ export function buildBookingQrPayload(booking: BookingItem): string {
     dur: booking.duration || '60 mins',
     pax: booking.party_size || 1,
     bay: booking.bay_assignment || 'Assigned at Reception',
-    pay: booking.payment_status || 'paid',
+    pay: booking.payment_status || 'pay_at_desk',
     pr: booking.price || '£20.00',
     n: booking.notes || '',
     sig,
@@ -487,13 +498,13 @@ export function parseBookingQrPayload(rawQr: string): BookingItem | null {
     if (!code || !String(code).toUpperCase().startsWith('PG-BK')) return null;
 
     const memberIdOrUid = obj.mid || obj.user_member_id || obj.uid || obj.user_id || 'PG-MEMBER';
-    const bookingDate = obj.d || obj.date || todayStr;
+    const bookingDate = obj.d || obj.date || getCurrentIsoDate();
     const isSigValid = verifyQrSignature(code, memberIdOrUid, bookingDate, obj.sig);
 
     return enrichBookingItem({
       id: obj.id || `bk_${Date.now()}`,
       booking_code: code,
-      user_id: obj.uid || obj.user_id || 'usr_member_1',
+      user_id: obj.uid || obj.user_id || '',
       user_name: obj.uname || obj.user_name || 'Club Member',
       user_member_id: obj.mid || obj.user_member_id || 'PG-MEMBER',
       member_tier: obj.tier || obj.member_tier || 'Silver',
@@ -504,7 +515,7 @@ export function parseBookingQrPayload(rawQr: string): BookingItem | null {
       duration: obj.dur || obj.duration || '60 mins',
       party_size: Math.min(Math.max(Number(obj.pax || obj.party_size || 1), 1), 12),
       bay_assignment: obj.bay || obj.bay_assignment || 'Assigned at Reception',
-      payment_status: isSigValid ? obj.pay || obj.payment_status || 'paid' : 'pay_at_desk',
+      payment_status: isSigValid ? obj.pay || obj.payment_status || 'pay_at_desk' : 'pay_at_desk',
       price: obj.pr || obj.price || '£20.00',
       status: 'confirmed',
       notes: obj.n || obj.notes || '',

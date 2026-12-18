@@ -4,16 +4,16 @@ import { VitePWA } from 'vite-plugin-pwa';
 import path from 'path';
 
 export default defineConfig({
-  envPrefix: ['VITE_', 'EXPO_PUBLIC_'],
+  envPrefix: ['VITE_'],
   plugins: [
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
+      includeAssets: ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png', 'masked-icon.svg'],
       manifest: {
         name: 'PlayGolf Member Club',
         short_name: 'PlayGolf',
-        description: 'Digital Membership, Rewards & Booking PWA',
+        description: 'Official Digital Membership, Loyalty Rewards & Booking PWA for PlayGolf Northwick Park',
         theme_color: '#0f172a',
         background_color: '#0f172a',
         display: 'standalone',
@@ -51,7 +51,7 @@ export default defineConfig({
               cacheName: 'unsplash-images',
               expiration: {
                 maxEntries: 30,
-                maxAgeSeconds: 60 * 60 * 24 * 30, // 30 Days
+                maxAgeSeconds: 60 * 60 * 24 * 30,
               },
             },
           },
@@ -62,6 +62,18 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          vendor: ['react', 'react-dom', 'react-router-dom'],
+          supabase: ['@supabase/supabase-js'],
+          icons: ['lucide-react'],
+          qr: ['qrcode.react', 'html5-qrcode'],
+        },
+      },
+    },
+  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

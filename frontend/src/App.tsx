@@ -1,57 +1,76 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth';
 import { isPasswordRecoveryPending } from './supabase';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
 import { SplashScreen } from './components/SplashScreen';
+import { InstallPwaPrompt } from './components/InstallPwaPrompt';
 
 import { Login } from './pages/Login';
-import { Dashboard } from './pages/Dashboard';
-import { GolfJourney } from './pages/GolfJourney';
-import { Rewards } from './pages/Rewards';
-import { Booking } from './pages/Booking';
-import { BookingDrivingRange } from './pages/BookingDrivingRange';
-import { BookingNineHoles } from './pages/BookingNineHoles';
-import { BookingPuttCrazy } from './pages/BookingPuttCrazy';
-import { BookingDarts } from './pages/BookingDarts';
-import { BookingEvents } from './pages/BookingEvents';
-import { Profile } from './pages/Profile';
-import { HelpSupport } from './pages/HelpSupport';
-import { MembershipUpgrade } from './pages/MembershipUpgrade';
 
-import { AdminDashboard } from './pages/AdminDashboard';
-import { AdminAnalytics } from './pages/AdminAnalytics';
-import { AdminScan } from './pages/AdminScan';
-import { AdminMembers } from './pages/AdminMembers';
-import { AdminRewards } from './pages/AdminRewards';
-import { AdminBookings } from './pages/AdminBookings';
+// Code-split member, legal & admin routes so initial mobile load stays fast and light
+const Dashboard = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.Dashboard })));
+const GolfJourney = lazy(() => import('./pages/GolfJourney').then((m) => ({ default: m.GolfJourney })));
+const Rewards = lazy(() => import('./pages/Rewards').then((m) => ({ default: m.Rewards })));
+const Booking = lazy(() => import('./pages/Booking').then((m) => ({ default: m.Booking })));
+const BookingDrivingRange = lazy(() =>
+  import('./pages/BookingDrivingRange').then((m) => ({ default: m.BookingDrivingRange }))
+);
+const BookingNineHoles = lazy(() =>
+  import('./pages/BookingNineHoles').then((m) => ({ default: m.BookingNineHoles }))
+);
+const BookingPuttCrazy = lazy(() =>
+  import('./pages/BookingPuttCrazy').then((m) => ({ default: m.BookingPuttCrazy }))
+);
+const BookingDarts = lazy(() => import('./pages/BookingDarts').then((m) => ({ default: m.BookingDarts })));
+const BookingEvents = lazy(() => import('./pages/BookingEvents').then((m) => ({ default: m.BookingEvents })));
+const Profile = lazy(() => import('./pages/Profile').then((m) => ({ default: m.Profile })));
+const HelpSupport = lazy(() => import('./pages/HelpSupport').then((m) => ({ default: m.HelpSupport })));
+const MembershipUpgrade = lazy(() =>
+  import('./pages/MembershipUpgrade').then((m) => ({ default: m.MembershipUpgrade }))
+);
+const PrivacyPolicy = lazy(() => import('./pages/LegalPages').then((m) => ({ default: m.PrivacyPolicy })));
+const TermsOfService = lazy(() => import('./pages/LegalPages').then((m) => ({ default: m.TermsOfService })));
 
-import { InstallPwaPrompt } from './components/InstallPwaPrompt';
+const AdminDashboard = lazy(() =>
+  import('./pages/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
+const AdminAnalytics = lazy(() =>
+  import('./pages/AdminAnalytics').then((m) => ({ default: m.AdminAnalytics }))
+);
+const AdminScan = lazy(() => import('./pages/AdminScan').then((m) => ({ default: m.AdminScan })));
+const AdminMembers = lazy(() => import('./pages/AdminMembers').then((m) => ({ default: m.AdminMembers })));
+const AdminRewards = lazy(() => import('./pages/AdminRewards').then((m) => ({ default: m.AdminRewards })));
+const AdminBookings = lazy(() => import('./pages/AdminBookings').then((m) => ({ default: m.AdminBookings })));
+
+function PageLoader() {
+  return (
+    <div
+      style={{
+        padding: '64px 20px',
+        textAlign: 'center',
+        color: 'var(--slate-grey)',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        minHeight: '50vh',
+        gap: '10px',
+        fontSize: '0.88rem',
+        fontWeight: 600,
+      }}
+    >
+      Loading PlayGolf...
+    </div>
+  );
+}
 
 function ProtectedRoute({ children, roleRequired }: { children: React.ReactNode; roleRequired?: 'admin' | 'member' }) {
   const { user, loading } = useAuth();
 
   if (loading) {
-    return (
-      <div
-        style={{
-          padding: '64px 20px',
-          textAlign: 'center',
-          color: 'var(--slate-grey)',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          minHeight: '60vh',
-          gap: '10px',
-          fontSize: '0.88rem',
-          fontWeight: 600,
-        }}
-      >
-        Loading PlayGolf...
-      </div>
-    );
+    return <PageLoader />;
   }
 
   if (!user) {
@@ -81,6 +100,7 @@ function AppRoutes() {
   const recoveryActive = isPasswordRecoveryPending();
 
   const isOnAdminRoute = user?.role === 'admin' && location.pathname.startsWith('/admin');
+  const isPublicLegalRoute = location.pathname === '/privacy' || location.pathname === '/terms';
 
   React.useEffect(() => {
     if (isOnAdminRoute) {
@@ -107,171 +127,175 @@ function AppRoutes() {
 
       <Header />
 
-      {recoveryActive && location.pathname !== '/login' ? (
+      {recoveryActive && location.pathname !== '/login' && !isPublicLegalRoute ? (
         <Navigate to="/login?mode=recovery" replace />
       ) : null}
 
       <main style={{ flex: 1, display: 'flex', flexDirection: 'column', width: '100%' }}>
-        <Routes>
-          <Route path="/login" element={<Login />} />
-          <Route path="/reset-password" element={<Navigate to="/login?mode=recovery" replace />} />
+        <Suspense fallback={<PageLoader />}>
+          <Routes>
+            <Route path="/login" element={<Login />} />
+            <Route path="/reset-password" element={<Navigate to="/login?mode=recovery" replace />} />
+            <Route path="/privacy" element={<PrivacyPolicy />} />
+            <Route path="/terms" element={<TermsOfService />} />
 
-          {/* Member Protected Routes */}
-          <Route
-            path="/dashboard"
-            element={
-              <ProtectedRoute>
-                <Dashboard />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/journey"
-            element={
-              <ProtectedRoute>
-                <GolfJourney />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/rewards"
-            element={
-              <ProtectedRoute>
-                <Rewards />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/booking"
-            element={
-              <ProtectedRoute>
-                <Booking />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/booking/driving-range"
-            element={
-              <ProtectedRoute>
-                <BookingDrivingRange />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/booking/nine-holes"
-            element={
-              <ProtectedRoute>
-                <BookingNineHoles />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/booking/putt-crazy"
-            element={
-              <ProtectedRoute>
-                <BookingPuttCrazy />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/booking/darts-interactive"
-            element={
-              <ProtectedRoute>
-                <BookingDarts />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/booking/events"
-            element={
-              <ProtectedRoute>
-                <BookingEvents />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/profile"
-            element={
-              <ProtectedRoute>
-                <Profile />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/profile/upgrade"
-            element={
-              <ProtectedRoute>
-                <MembershipUpgrade />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/support"
-            element={
-              <ProtectedRoute>
-                <HelpSupport />
-              </ProtectedRoute>
-            }
-          />
-          <Route path="/help" element={<Navigate to="/support" replace />} />
-          <Route path="/history" element={<Navigate to="/profile" replace />} />
+            {/* Member Protected Routes */}
+            <Route
+              path="/dashboard"
+              element={
+                <ProtectedRoute>
+                  <Dashboard />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/journey"
+              element={
+                <ProtectedRoute>
+                  <GolfJourney />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/rewards"
+              element={
+                <ProtectedRoute>
+                  <Rewards />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/booking"
+              element={
+                <ProtectedRoute>
+                  <Booking />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/booking/driving-range"
+              element={
+                <ProtectedRoute>
+                  <BookingDrivingRange />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/booking/nine-holes"
+              element={
+                <ProtectedRoute>
+                  <BookingNineHoles />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/booking/putt-crazy"
+              element={
+                <ProtectedRoute>
+                  <BookingPuttCrazy />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/booking/darts-interactive"
+              element={
+                <ProtectedRoute>
+                  <BookingDarts />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/booking/events"
+              element={
+                <ProtectedRoute>
+                  <BookingEvents />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/profile"
+              element={
+                <ProtectedRoute>
+                  <Profile />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/profile/upgrade"
+              element={
+                <ProtectedRoute>
+                  <MembershipUpgrade />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/support"
+              element={
+                <ProtectedRoute>
+                  <HelpSupport />
+                </ProtectedRoute>
+              }
+            />
+            <Route path="/help" element={<Navigate to="/support" replace />} />
+            <Route path="/history" element={<Navigate to="/profile" replace />} />
 
-          {/* Admin Protected Routes */}
-          <Route
-            path="/admin"
-            element={
-              <ProtectedRoute roleRequired="admin">
-                <AdminDashboard />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/scan"
-            element={
-              <ProtectedRoute roleRequired="admin">
-                <AdminScan />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/members"
-            element={
-              <ProtectedRoute roleRequired="admin">
-                <AdminMembers />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/rewards"
-            element={
-              <ProtectedRoute roleRequired="admin">
-                <AdminRewards />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/bookings"
-            element={
-              <ProtectedRoute roleRequired="admin">
-                <AdminBookings />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/analytics"
-            element={
-              <ProtectedRoute roleRequired="admin">
-                <AdminAnalytics />
-              </ProtectedRoute>
-            }
-          />
+            {/* Admin Protected Routes */}
+            <Route
+              path="/admin"
+              element={
+                <ProtectedRoute roleRequired="admin">
+                  <AdminDashboard />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/scan"
+              element={
+                <ProtectedRoute roleRequired="admin">
+                  <AdminScan />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/members"
+              element={
+                <ProtectedRoute roleRequired="admin">
+                  <AdminMembers />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/rewards"
+              element={
+                <ProtectedRoute roleRequired="admin">
+                  <AdminRewards />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/bookings"
+              element={
+                <ProtectedRoute roleRequired="admin">
+                  <AdminBookings />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/analytics"
+              element={
+                <ProtectedRoute roleRequired="admin">
+                  <AdminAnalytics />
+                </ProtectedRoute>
+              }
+            />
 
-          {/* Fallback route */}
-          <Route
-            path="*"
-            element={<Navigate to={user ? (user.role === 'admin' ? '/admin' : '/dashboard') : '/login'} replace />}
-          />
-        </Routes>
+            {/* Fallback route */}
+            <Route
+              path="*"
+              element={<Navigate to={user ? (user.role === 'admin' ? '/admin' : '/dashboard') : '/login'} replace />}
+            />
+          </Routes>
+        </Suspense>
       </main>
 
       <InstallPwaPrompt />

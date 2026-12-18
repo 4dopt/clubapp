@@ -94,9 +94,9 @@ export function AdminDashboard() {
   const loadDashboard = async () => {
     try {
       const [data, syncedBookings, syncedRedemptions] = await Promise.all([
-        adminApi.stats(token || 'demo-admin-token'),
+        adminApi.stats(token || ''),
         syncBookingsFromSupabase(),
-        adminApi.listRedemptions(token || 'demo-admin-token'),
+        adminApi.listRedemptions(token || ''),
       ]);
       setStats(data);
       setBookings(syncedBookings);
@@ -130,7 +130,7 @@ export function AdminDashboard() {
     setSubmitting(true);
     setCheckinMessage(null);
     try {
-      const res = await adminApi.logVisit(token || 'demo-admin-token', trimmed);
+      const res = await adminApi.logVisit(token || '', trimmed);
       setCheckinMessage({
         type: 'success',
         text: `Checked in ${res.member_name || trimmed}! Added +100 points.`,
