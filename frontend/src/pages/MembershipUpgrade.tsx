@@ -15,6 +15,7 @@ import {
   X,
   AlertCircle,
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { useAuth } from '../auth';
 import {
   CardVisualTier,
@@ -170,7 +171,7 @@ export function MembershipUpgrade() {
     setUpgrading(true);
     setUpgradeError('');
     try {
-      const refCode = `PG-UPG-${secureRandomHex(3)}`;
+      const refCode = `PG-UPG-${secureRandomHex(4)}`;
 
       // Cancel any earlier pending request from this user so only one active request exists
       await supabase
@@ -335,6 +336,70 @@ export function MembershipUpgrade() {
           >
             <X size={16} />
           </button>
+        </div>
+      )}
+
+      {/* Active Pending Upgrade Reception QR Pass */}
+      {pendingRequest && (
+        <div
+          style={{
+            background: '#ffffff',
+            border: '2px solid #f59e0b',
+            borderRadius: 'var(--radius-lg)',
+            padding: '18px 16px',
+            marginBottom: '16px',
+            textAlign: 'center',
+            boxShadow: '0 8px 22px rgba(217, 119, 6, 0.14)',
+          }}
+        >
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              background: '#fffbeb',
+              border: '1px solid #fcd34d',
+              color: '#b45309',
+              padding: '4px 12px',
+              borderRadius: 'var(--radius-full)',
+              fontSize: '0.7rem',
+              fontWeight: 800,
+              marginBottom: '8px',
+            }}
+          >
+            <Sparkles size={13} /> PAY AT RECEPTION UPGRADE PASS
+          </div>
+          <h3 style={{ fontSize: '1.08rem', fontWeight: 800, color: 'var(--text-primary)', margin: '0 0 4px 0' }}>
+            {pendingRequest.requested_tier} Tier Upgrade (£{pendingRequest.price_gbp}/mo)
+          </h3>
+          <p style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', margin: '0 0 12px 0' }}>
+            Show this unique Upgrade QR Pass at Northwick Park Reception to settle payment &amp; activate immediately.
+          </p>
+          <div
+            style={{
+              background: '#ffffff',
+              padding: '14px',
+              borderRadius: '16px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              border: '1px solid var(--border-color)',
+              boxShadow: 'var(--shadow-sm)',
+              marginBottom: '10px',
+            }}
+          >
+            <QRCodeSVG
+              value={pendingRequest.reference_code}
+              size={165}
+              level="M"
+              marginSize={1}
+              bgColor="#ffffff"
+              fgColor="#090d16"
+            />
+          </div>
+          <div style={{ fontSize: '0.82rem', fontFamily: 'monospace', fontWeight: 800, color: '#b45309' }}>
+            Ref: {pendingRequest.reference_code}
+          </div>
         </div>
       )}
 

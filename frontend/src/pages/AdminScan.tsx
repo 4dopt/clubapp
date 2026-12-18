@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../auth';
 import { adminApi } from '../api';
+import { supabase } from '../supabase';
 import {
   BookingItem,
   getStoredBookings,
@@ -221,7 +222,33 @@ export function AdminScan() {
         return;
       }
 
-      // 1. Check if this is a Reward Redemption QR Pass
+      // 1. Check if this is a Tier Upgrade Reception QR Pass (PG-UPG-...)
+      if (upper.startsWith('PG-UPG-')) {
+        const { data: upgReq, error: upgErr } = await supabase
+          .from('tier_upgrade_requests')
+          .select('*')
+          .eq('reference_code', upper)
+          .maybeSingle();
+
+        if (upgErr || !upgReq) {
+          throw new Error(`Tier Upgrade Reference "${upper}" was not found. Please check the reference code.`);
+        }
+
+        setScanResult({
+          type: 'upgrade',
+          title:
+            upgReq.status === 'approved'
+              ? `${upgReq.requested_tier} Tier Already Activated`
+              : `${upgReq.requested_tier} Tier Upgrade Pass`,
+          upgradeReq: upgReq,
+          memberName: upgReq.user_name || 'Club Member',
+          memberId: upgReq.user_member_id || 'PG-MEMBER',
+          rawCode: upper,
+        });
+        return;
+      }
+
+      // 2. Check if this is a Reward Redemption QR Pass
       const isRewardQr =
         upper.startsWith('QR_REDEEM_') ||
         upper.startsWith('QR_DEMO_') ||
@@ -313,16 +340,19 @@ export function AdminScan() {
         }
       } else {
         // 3. Member Digital Card QR Pass (QR_MEMBER_..., PG-..., Member ID, etc.)
+        // Also check if this member has a pending Tier Upgrade reservation waiting at reception!
         const verification = await recordVerifiedReceptionVisit(qrText, 'driving-range');
         const totalToCredit = verification.pointsAwarded + (verification.verifiedReferral ? 200 : 0);
         let memberName = 'Member';
         let memberId = qrText;
+        let resolvedUserId = '';
         let newPoints = 0;
 
         if (totalToCredit > 0) {
           const res = await adminApi.logVisit(token, qrText, totalToCredit);
           memberName = res.member_name || 'Member';
           memberId = res.member_id || qrText;
+          resolvedUserId = res.user_id || '';
           newPoints = res.new_points;
           await refresh().catch(() => {});
         } else {
@@ -330,10 +360,32 @@ export function AdminScan() {
             const m = await adminApi.getMember(token, qrText);
             memberName = m?.name || 'Member';
             memberId = m?.member_id || qrText;
+            resolvedUserId = m?.id || '';
             newPoints = m?.points ?? 0;
           } catch {
             /* fallback */
           }
+        }
+
+        let pendingUpgradeReq: any = null;
+        try {
+          if (resolvedUserId || memberId) {
+            const { data: upgRow } = await supabase
+              .from('tier_upgrade_requests')
+              .select('*')
+              .eq('status', 'pending_reception')
+              .or(
+                resolvedUserId
+                  ? `user_id.eq.${resolvedUserId},user_member_id.eq.${memberId}`
+                  : `user_member_id.eq.${memberId}`
+              )
+              .order('created_at', { ascending: false })
+              .limit(1)
+              .maybeSingle();
+            if (upgRow) pendingUpgradeReq = upgRow;
+          }
+        } catch {
+          /* ignore */
         }
 
         setScanResult({
@@ -350,11 +402,50 @@ export function AdminScan() {
           pointsAwarded: totalToCredit,
           isQuietTime: visitRate.isQuietTime,
           verifiedReferral: verification.verifiedReferral,
+          pendingUpgradeReq,
           rawCode: qrText,
         });
       }
     } catch (err: any) {
       setError(err.message || 'Could not recognize that code. Please check and try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleApproveUpgradeOnScan = async (reqRow: any) => {
+    if (!token || !reqRow) return;
+    setLoading(true);
+    try {
+      await supabase
+        .from('tier_upgrade_requests')
+        .update({ status: 'approved', approved_at: new Date().toISOString() })
+        .eq('id', reqRow.id);
+
+      await adminApi.updateMember(token, reqRow.user_id, {
+        tier: reqRow.requested_tier,
+      });
+
+      let updatedPoints = scanResult?.newPoints || 0;
+      if (Number(reqRow.bonus_points) > 0) {
+        const res = await adminApi.adjustPoints(
+          token,
+          reqRow.user_id,
+          Number(reqRow.bonus_points),
+          `${reqRow.requested_tier} Tier Upgrade Welcome Bonus (Paid at Reception • ${reqRow.reference_code})`
+        );
+        updatedPoints = res.new_points;
+      }
+
+      setScanResult((prev: any) => ({
+        ...prev,
+        title: `${reqRow.requested_tier} Tier Activated!`,
+        newPoints: updatedPoints || prev?.newPoints,
+        upgradeReq: prev?.upgradeReq ? { ...prev.upgradeReq, status: 'approved' } : undefined,
+        pendingUpgradeReq: prev?.pendingUpgradeReq ? { ...prev.pendingUpgradeReq, status: 'approved' } : undefined,
+      }));
+    } catch (err: any) {
+      setError(err?.message || 'Could not activate tier upgrade.');
     } finally {
       setLoading(false);
     }
@@ -554,6 +645,8 @@ export function AdminScan() {
                 ? 'BOOKING PASS VERIFIED'
                 : scanResult.type === 'reward'
                 ? 'REWARD VOUCHER VERIFIED'
+                : scanResult.type === 'upgrade'
+                ? 'TIER UPGRADE PASS VERIFIED'
                 : 'MEMBER CARD VERIFIED'}
             </div>
 
@@ -1128,32 +1221,125 @@ export function AdminScan() {
                 </div>
               )}
 
-              {scanResult.type === 'visit' ? (
+              {scanResult.type === 'upgrade' && scanResult.upgradeReq ? (
                 <div
                   style={{
-                    background: scanResult.alreadyCheckedInToday ? '#fffbeb' : '#ecfdf5',
-                    border: scanResult.alreadyCheckedInToday
-                      ? '1.5px solid #f59e0b'
-                      : '1.5px solid #10b981',
-                    padding: '18px',
+                    background: scanResult.upgradeReq.status === 'approved' ? '#ecfdf5' : '#fffbeb',
+                    border: scanResult.upgradeReq.status === 'approved' ? '2px solid #10b981' : '2px solid #f59e0b',
+                    padding: '20px',
                     borderRadius: '16px',
-                    color: scanResult.alreadyCheckedInToday ? '#92400e' : '#065f46',
+                    color: '#0f172a',
                     marginBottom: '20px',
                     textAlign: 'center',
                   }}
                 >
-                  <div style={{ fontSize: '0.84rem', fontWeight: 700 }}>
-                    {scanResult.alreadyCheckedInToday ? 'Already Checked In Today' : 'Visit Points Added'}
+                  <div style={{ fontSize: '0.78rem', fontWeight: 900, textTransform: 'uppercase', color: '#b45309' }}>
+                    Ref: {scanResult.upgradeReq.reference_code} • £{Number(scanResult.upgradeReq.price_gbp || 0).toFixed(2)}/month
                   </div>
-                  <div style={{ fontSize: '1.4rem', fontWeight: 900, marginTop: '4px' }}>
-                    {scanResult.alreadyCheckedInToday
-                      ? '0 Points (Already Credited Today)'
-                      : `+${scanResult.pointsAwarded || 100} Points Added`}
+                  <div style={{ fontSize: '1.25rem', fontWeight: 900, marginTop: '6px' }}>
+                    {scanResult.upgradeReq.current_tier} → {scanResult.upgradeReq.requested_tier} Tier (+{scanResult.upgradeReq.bonus_points} Bonus PTS)
                   </div>
-                  <div style={{ fontSize: '0.92rem', marginTop: '6px' }}>
-                    New Points Balance: <strong>{scanResult.newPoints} PTS</strong>
-                  </div>
+                  {scanResult.upgradeReq.status === 'approved' ? (
+                    <div style={{ marginTop: '10px', fontWeight: 800, color: '#047857', fontSize: '0.95rem' }}>
+                      ✓ Payment Collected &amp; {scanResult.upgradeReq.requested_tier} Tier Active
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => handleApproveUpgradeOnScan(scanResult.upgradeReq)}
+                      style={{
+                        marginTop: '14px',
+                        width: '100%',
+                        minHeight: '48px',
+                        borderRadius: '12px',
+                        border: 'none',
+                        background: '#047857',
+                        color: '#ffffff',
+                        fontWeight: 800,
+                        fontSize: '0.95rem',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {loading
+                        ? 'Activating Tier...'
+                        : `Payment Collected (£${Number(scanResult.upgradeReq.price_gbp || 0).toFixed(2)}) — Activate ${scanResult.upgradeReq.requested_tier} Tier`}
+                    </button>
+                  )}
                 </div>
+              ) : scanResult.type === 'visit' ? (
+                <>
+                  <div
+                    style={{
+                      background: scanResult.alreadyCheckedInToday ? '#fffbeb' : '#ecfdf5',
+                      border: scanResult.alreadyCheckedInToday
+                        ? '1.5px solid #f59e0b'
+                        : '1.5px solid #10b981',
+                      padding: '18px',
+                      borderRadius: '16px',
+                      color: scanResult.alreadyCheckedInToday ? '#92400e' : '#065f46',
+                      marginBottom: '16px',
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.84rem', fontWeight: 700 }}>
+                      {scanResult.alreadyCheckedInToday ? 'Already Checked In Today' : 'Visit Points Added'}
+                    </div>
+                    <div style={{ fontSize: '1.4rem', fontWeight: 900, marginTop: '4px' }}>
+                      {scanResult.alreadyCheckedInToday
+                        ? '0 Points (Already Credited Today)'
+                        : `+${scanResult.pointsAwarded || 100} Points Added`}
+                    </div>
+                    <div style={{ fontSize: '0.92rem', marginTop: '6px' }}>
+                      New Points Balance: <strong>{scanResult.newPoints} PTS</strong>
+                    </div>
+                  </div>
+
+                  {scanResult.pendingUpgradeReq && (
+                    <div
+                      style={{
+                        background: scanResult.pendingUpgradeReq.status === 'approved' ? '#ecfdf5' : '#fffbeb',
+                        border: scanResult.pendingUpgradeReq.status === 'approved' ? '2px solid #10b981' : '2px solid #f59e0b',
+                        padding: '16px',
+                        borderRadius: '16px',
+                        marginBottom: '20px',
+                        textAlign: 'center',
+                      }}
+                    >
+                      <div style={{ fontSize: '0.76rem', fontWeight: 900, color: '#b45309', textTransform: 'uppercase' }}>
+                        ⚡ Pending Reception Tier Upgrade ({scanResult.pendingUpgradeReq.reference_code})
+                      </div>
+                      <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
+                        {scanResult.pendingUpgradeReq.requested_tier} Tier — £{Number(scanResult.pendingUpgradeReq.price_gbp || 0).toFixed(2)}/mo (+{scanResult.pendingUpgradeReq.bonus_points} PTS)
+                      </div>
+                      {scanResult.pendingUpgradeReq.status === 'approved' ? (
+                        <div style={{ marginTop: '8px', fontWeight: 800, color: '#047857' }}>
+                          ✓ Activated!
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => handleApproveUpgradeOnScan(scanResult.pendingUpgradeReq)}
+                          style={{
+                            marginTop: '12px',
+                            width: '100%',
+                            minHeight: '44px',
+                            borderRadius: '12px',
+                            border: 'none',
+                            background: '#047857',
+                            color: '#ffffff',
+                            fontWeight: 800,
+                            fontSize: '0.88rem',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Collect £{Number(scanResult.pendingUpgradeReq.price_gbp || 0).toFixed(2)} &amp; Activate {scanResult.pendingUpgradeReq.requested_tier} Tier
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </>
               ) : (
                 <div
                   style={{

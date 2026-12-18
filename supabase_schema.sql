@@ -1001,6 +1001,13 @@ BEGIN
 END $$;
 
 
+-- Enforce NOT NULL & UNIQUE constraints across all QR token / pass columns
+ALTER TABLE public.profiles ALTER COLUMN qr_token SET DEFAULT ('QR_MEMBER_' || UPPER(encode(gen_random_bytes(5), 'hex')));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_qr_token_unique ON public.profiles(qr_token);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_booking_code_unique ON public.bookings(booking_code);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_offer_claims_pass_code_unique ON public.daily_offer_claims(pass_code);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_qr_redemption_unique ON public.transactions(redemption_code) WHERE redemption_code LIKE 'QR_REDEEM_%';
+
 -- 19. Performance & Cost Optimization Indexes
 CREATE INDEX IF NOT EXISTS idx_notifications_created ON public.notifications(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_profiles_member_id ON public.profiles(member_id);

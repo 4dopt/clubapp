@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Gift, CheckCircle, AlertCircle, Copy, Check, Target, Zap, Sparkles } from 'lucide-react';
+import { Gift, CheckCircle, AlertCircle, Copy, Check, Target, Zap, Sparkles, QrCode } from 'lucide-react';
 import { useAuth } from '../auth';
-import { api, Reward, getStoredRewards } from '../api';
+import { api, Reward, RewardRedemption, getStoredRewards, getStoredRedemptions } from '../api';
+import { fetchUserRedemptionsFromSupabase } from '../supabaseService';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   getChosenRewardProgress,
@@ -20,10 +21,37 @@ export function Rewards() {
   const [copiedCode, setCopiedCode] = useState(false);
   const [error, setError] = useState('');
   const [goalRefreshTick, setGoalRefreshTick] = useState(0);
+  const [myVouchers, setMyVouchers] = useState<RewardRedemption[]>([]);
+
+  const loadMyVouchers = async (uid?: string) => {
+    if (!uid) return;
+    const localVouchers = getStoredRedemptions().filter((r) => r.user_id === uid);
+    const remoteVouchers = await fetchUserRedemptionsFromSupabase(uid);
+    const byId = new Map<string, RewardRedemption>();
+    for (const v of localVouchers) byId.set(v.id, v);
+    for (const r of remoteVouchers) {
+      const existing = byId.get(r.id);
+      byId.set(r.id, {
+        ...existing,
+        ...r,
+        user_name: user?.name || 'Club Member',
+        user_member_id: user?.member_id || 'PG-MEMBER',
+        fulfilled: Boolean(existing?.fulfilled || r.fulfilled),
+      });
+    }
+    setMyVouchers(
+      Array.from(byId.values()).sort(
+        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+      )
+    );
+  };
 
   useEffect(() => {
-    // Refresh user balance on Rewards mount so points are 100% current
+    // Refresh user balance & saved QR vouchers on Rewards mount so points and passes are 100% current
     refresh().catch(() => {});
+    if (user?.id) {
+      loadMyVouchers(user.id).catch(() => {});
+    }
 
     const syncLocalRewards = () => {
       const active = getStoredRewards().filter((r) => r.active);
@@ -72,6 +100,7 @@ export function Rewards() {
       recordRedemptionInJourney();
       setRedemptionResult({ ...result, rewardTitle: reward.title, pointsCost: reward.points_cost });
       await refresh();
+      await loadMyVouchers(user.id);
     } catch (err: any) {
       setError(err.message || 'Redemption failed');
     } finally {
@@ -139,6 +168,81 @@ export function Rewards() {
           {userPoints.toLocaleString()} PTS
         </div>
       </div>
+
+      {/* My Active Reward QR Vouchers (Reopenable Anytime Until Scanned at Reception) */}
+      {myVouchers.filter((v) => !v.fulfilled && v.redemption_type === 'qr').length > 0 && (
+        <div
+          style={{
+            background: '#fffbeb',
+            border: '1.5px solid #f59e0b',
+            borderRadius: '16px',
+            padding: '14px 16px',
+            marginBottom: '14px',
+            boxShadow: '0 6px 18px rgba(245, 158, 11, 0.12)',
+          }}
+        >
+          <div style={{ fontSize: '0.72rem', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#b45309', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <QrCode size={14} /> My Active Reward QR Vouchers ({myVouchers.filter((v) => !v.fulfilled && v.redemption_type === 'qr').length})
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {myVouchers
+              .filter((v) => !v.fulfilled && v.redemption_type === 'qr')
+              .map((v) => (
+                <div
+                  key={v.id}
+                  style={{
+                    background: '#ffffff',
+                    border: '1px solid #fde68a',
+                    borderRadius: '12px',
+                    padding: '10px 12px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '10px',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '0.86rem', fontWeight: 800, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {v.reward_title}
+                    </div>
+                    <div style={{ fontSize: '0.7rem', fontFamily: 'monospace', color: '#b45309', fontWeight: 700, marginTop: '2px' }}>
+                      {v.qr_code_token}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRedemptionResult({
+                        redemption_id: v.id,
+                        redemption_type: 'qr',
+                        qr_code_token: v.qr_code_token,
+                        rewardTitle: v.reward_title,
+                        pointsCost: v.points_cost,
+                      })
+                    }
+                    style={{
+                      background: '#047857',
+                      border: 'none',
+                      color: '#ffffff',
+                      padding: '8px 12px',
+                      borderRadius: '10px',
+                      fontSize: '0.75rem',
+                      fontWeight: 800,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <QrCode size={14} /> Show QR
+                  </button>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
 
       {/* Chosen Target Reward Banner */}
       {chosenGoal && (

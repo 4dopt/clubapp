@@ -88,12 +88,16 @@ export function ensureValidUuid(rawId?: string | null, seedStr?: string): string
   return `${full.slice(0, 8)}-${full.slice(8, 12)}-4${full.slice(13, 16)}-a${full.slice(17, 20)}-${full.slice(20, 32)}`;
 }
 
-export function buildMemberQrToken(memberId: string, existingToken?: string | null): string {
-  if (existingToken && existingToken.trim().length > 0 && existingToken.trim() !== 'QR_MEMBER_') {
+export function buildMemberQrToken(_memberId?: string, existingToken?: string | null): string {
+  if (
+    existingToken &&
+    existingToken.trim().length > 0 &&
+    existingToken.trim() !== 'QR_MEMBER_' &&
+    !existingToken.trim().toUpperCase().startsWith('QR_MEMBER_PG')
+  ) {
     return existingToken.trim();
   }
-  const cleanMemberId = (memberId || '').trim().replace('-', '').toUpperCase();
-  return `QR_MEMBER_${cleanMemberId || secureRandomDigits(6)}`;
+  return `QR_MEMBER_${secureRandomHex(5)}`;
 }
 
 export async function generateUniqueMemberId(): Promise<string> {
@@ -1835,6 +1839,48 @@ export async function logVisitInSupabaseOrStore(qrText: string, pointsDelta: num
   return null;
 }
 
+export async function fetchUserRedemptionsFromSupabase(userId?: string): Promise<any[]> {
+  try {
+    let targetUserId = userId;
+    if (!targetUserId) {
+      const { data } = await supabase.auth.getSession();
+      targetUserId = data?.session?.user?.id || getCachedUser()?.id;
+    }
+    if (!targetUserId) return [];
+
+    const { data: txns, error } = await supabase
+      .from('transactions')
+      .select('*')
+      .eq('user_id', targetUserId)
+      .eq('type', 'redeem')
+      .order('created_at', { ascending: false })
+      .limit(30);
+
+    if (error || !txns) return [];
+
+    return txns.map((t: any) => {
+      const code = t.redemption_code || '';
+      const isQr = code.startsWith('QR_REDEEM_') || !code;
+      const rawTitle = (t.title || 'Reward Perk').replace(/^Redeemed:\s*/i, '');
+      return {
+        id: t.id,
+        user_id: t.user_id,
+        reward_id: t.reward_id || 'rew_1',
+        reward_title: rawTitle,
+        points_cost: Math.abs(Number(t.points) || 0),
+        redemption_type: isQr ? ('qr' as const) : ('discount' as const),
+        discount_code: !isQr ? code : undefined,
+        qr_code_token: isQr ? code || `QR_REDEEM_${String(t.id).replace(/-/g, '').slice(0, 10).toUpperCase()}` : undefined,
+        fulfilled: Boolean(t.used),
+        created_at: t.created_at || new Date().toISOString(),
+        fulfilled_at: t.used_at || undefined,
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
 export async function fulfillRewardQrInSupabase(qrToken: string) {
   const cleanToken = (qrToken || '').trim();
   if (!cleanToken) return null;
@@ -1852,13 +1898,19 @@ export async function fulfillRewardQrInSupabase(qrToken: string) {
       throw new Error('This reward QR pass has already been fulfilled and used.');
     }
 
-    await supabase
+    const { data: updatedRows, error: updateErr } = await supabase
       .from('transactions')
       .update({
         used: true,
         used_at: new Date().toISOString(),
       })
-      .eq('id', txn.id);
+      .eq('id', txn.id)
+      .eq('used', false)
+      .select('id');
+
+    if (updateErr || !updatedRows || updatedRows.length === 0) {
+      throw new Error('This reward QR pass has already been fulfilled and used.');
+    }
 
     const member = (await fetchProfileFromSupabase(txn.user_id)) || {
       id: txn.user_id,

@@ -356,10 +356,15 @@ export async function markDailyOfferClaimFulfilledInSupabase(passCode: string): 
       if (data.fulfilled) {
         throw new Error('This Daily Offer QR pass has already been redeemed at reception today.');
       }
-      await supabase
+      const { data: updatedRows, error: upErr } = await supabase
         .from('daily_offer_claims')
         .update({ fulfilled: true, fulfilled_at: new Date().toISOString() })
-        .eq('id', data.id);
+        .eq('id', data.id)
+        .eq('fulfilled', false)
+        .select('id');
+      if (upErr || !updatedRows || updatedRows.length === 0) {
+        throw new Error('This Daily Offer QR pass has already been redeemed at reception today.');
+      }
       return true;
     }
   } catch (err: any) {
@@ -428,7 +433,7 @@ export function claimDailyOfferPass(offer: DailyOffer, user: User): DailyOfferCl
   if (existing) return existing;
 
   const today = getTodayDateStr();
-  const shortRand = secureRandomHex(3);
+  const shortRand = secureRandomHex(4);
   const passCode = `QR_DAILY_${offer.shortDay.toUpperCase()}_${shortRand}`;
 
   const claimId =

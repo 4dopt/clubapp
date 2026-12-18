@@ -350,7 +350,7 @@ export function createBooking(params: {
     throw new Error(abuseCheck.reason || 'Booking limit reached.');
   }
 
-  const randomCode = secureRandomHex(3);
+  const randomCode = secureRandomHex(4);
   const meta = ACTIVITY_METADATA[params.activity_id];
 
   const newBk: BookingItem = {
