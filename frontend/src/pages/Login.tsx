@@ -1873,7 +1873,7 @@ export function Login() {
               <input
                 type="email"
                 className="form-input"
-                placeholder="help@contact.playgolfapp.co.uk"
+                placeholder="Enter staff email"
                 value={staffEmail}
                 onChange={(e) => setStaffEmail(e.target.value)}
                 autoComplete="email"
