@@ -1001,6 +1001,28 @@ BEGIN
 END $$;
 
 
+-- 18b. Public Storage Bucket for Fast CDN-Cached Reward Images
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES ('reward-images', 'reward-images', true, 5242880, ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+ON CONFLICT (id) DO UPDATE SET public = true;
+
+DROP POLICY IF EXISTS "Public read reward-images" ON storage.objects;
+CREATE POLICY "Public read reward-images" ON storage.objects
+  FOR SELECT TO anon, authenticated USING (bucket_id = 'reward-images');
+
+DROP POLICY IF EXISTS "Admins insert reward-images" ON storage.objects;
+CREATE POLICY "Admins insert reward-images" ON storage.objects
+  FOR INSERT TO authenticated WITH CHECK (bucket_id = 'reward-images' AND public.is_admin());
+
+DROP POLICY IF EXISTS "Admins update reward-images" ON storage.objects;
+CREATE POLICY "Admins update reward-images" ON storage.objects
+  FOR UPDATE TO authenticated USING (bucket_id = 'reward-images' AND public.is_admin())
+  WITH CHECK (bucket_id = 'reward-images' AND public.is_admin());
+
+DROP POLICY IF EXISTS "Admins delete reward-images" ON storage.objects;
+CREATE POLICY "Admins delete reward-images" ON storage.objects
+  FOR DELETE TO authenticated USING (bucket_id = 'reward-images' AND public.is_admin());
+
 -- Enforce NOT NULL & UNIQUE constraints across all QR token / pass columns
 ALTER TABLE public.profiles ALTER COLUMN qr_token SET DEFAULT ('QR_MEMBER_' || UPPER(encode(gen_random_bytes(5), 'hex')));
 CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_qr_token_unique ON public.profiles(qr_token);

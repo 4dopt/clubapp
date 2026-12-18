@@ -22,6 +22,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../auth';
 import { adminApi, Reward, RewardRedemption } from '../api';
+import { supabase } from '../supabase';
+import { secureRandomHex } from '../supabaseService';
 import { AdminDailyOffersStudio } from '../components/AdminDailyOffersStudio';
 
 interface RewardTemplate {
@@ -239,24 +241,52 @@ export function AdminRewards() {
     setShowAddModal(true);
   };
 
-  const handleImageFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    if (file.size > 5 * 1024 * 1024) {
+      setMessage('❌ Image must be 5 MB or smaller.');
+      return;
+    }
+
     setUploadingImage(true);
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const result = event.target?.result as string;
-      if (result) {
-        setImageUrl(result);
+    try {
+      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+      const storagePath = `reward-${Date.now()}-${secureRandomHex(4).toLowerCase()}.${ext}`;
+      const { error: uploadErr } = await supabase.storage
+        .from('reward-images')
+        .upload(storagePath, file, {
+          cacheControl: '31536000',
+          upsert: true,
+          contentType: file.type || 'image/jpeg',
+        });
+
+      if (!uploadErr) {
+        const { data: pub } = supabase.storage.from('reward-images').getPublicUrl(storagePath);
+        if (pub?.publicUrl) {
+          setImageUrl(pub.publicUrl);
+          setUploadingImage(false);
+          return;
+        }
       }
+
+      // Fallback to FileReader only if storage upload is temporarily unreachable
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const result = event.target?.result as string;
+        if (result) setImageUrl(result);
+        setUploadingImage(false);
+      };
+      reader.onerror = () => {
+        setUploadingImage(false);
+        setMessage('Failed to read image file');
+      };
+      reader.readAsDataURL(file);
+    } catch {
       setUploadingImage(false);
-    };
-    reader.onerror = () => {
-      setUploadingImage(false);
-      setMessage('Failed to read image file');
-    };
-    reader.readAsDataURL(file);
+      setMessage('Failed to upload image file');
+    }
   };
 
   const handleOpenAdd = () => {
