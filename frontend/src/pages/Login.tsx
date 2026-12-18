@@ -81,6 +81,7 @@ export function Login() {
   const [signUpConfirmPassword, setSignUpConfirmPassword] = useState('');
   const [signUpReferralCode, setSignUpReferralCode] = useState('');
   const [signUpTermsAccepted, setSignUpTermsAccepted] = useState(false);
+  const [signUpMarketingOptIn, setSignUpMarketingOptIn] = useState(false);
   const [showSignUpPassword, setShowSignUpPassword] = useState(false);
 
   // Forgot / Recovery Password fields
@@ -229,7 +230,13 @@ export function Login() {
 
     setLoading(true);
     try {
-      const res = await supabaseSignUp(signUpEmail, signUpPassword, signUpName, signUpPhone);
+      const res = await supabaseSignUp(
+        signUpEmail,
+        signUpPassword,
+        signUpName,
+        signUpPhone,
+        signUpMarketingOptIn
+      );
 
       if (signUpReferralCode.trim()) {
         registerPendingReferral({
@@ -1591,7 +1598,35 @@ export function Login() {
                 <Link to="/privacy" style={{ color: 'var(--brand-green)', fontWeight: 700, textDecoration: 'underline' }}>
                   Privacy Policy
                 </Link>
-                , and consent to receiving transactional membership &amp; booking emails.
+                , and understand I will receive essential membership &amp; booking confirmation emails. <strong style={{ color: 'var(--text-primary)' }}>(Required)</strong>
+              </span>
+            </label>
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '9px',
+                fontSize: '0.76rem',
+                color: 'var(--text-secondary)',
+                lineHeight: 1.45,
+                marginTop: '10px',
+                marginBottom: '6px',
+                padding: '9px 10px',
+                borderRadius: '10px',
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-color)',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={signUpMarketingOptIn}
+                onChange={(e) => setSignUpMarketingOptIn(e.target.checked)}
+                style={{ marginTop: '3px', accentColor: 'var(--brand-green)', width: '16px', height: '16px', flexShrink: 0 }}
+              />
+              <span>
+                Send me exclusive PlayGolf offers, Quiet-Time 2× point deals, and club event news by email. You can unsubscribe anytime in Profile. <span style={{ color: 'var(--slate-grey)', fontWeight: 700 }}>(Optional)</span>
               </span>
             </label>
 

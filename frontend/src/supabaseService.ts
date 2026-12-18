@@ -187,18 +187,25 @@ export async function syncProfileAndUsersTables(profile: User, phone?: string): 
 
   try {
     // 1. Update 'profiles' table first (triggers TG_OP = 'UPDATE' allowing point increases)
-    const { data: pUpdated, error: pUpErr } = await supabase
+    const profileUpdatePayload: Record<string, any> = {
+      email: cleanEmail,
+      name: profile.name,
+      role: profile.role,
+      member_id: profile.member_id,
+      tier: profile.tier,
+      points: profile.points,
+      points_ytd: profile.points_ytd,
+      qr_token: profile.qr_token,
+    };
+    if (typeof profile.marketing_opt_in === 'boolean') {
+      profileUpdatePayload.marketing_opt_in = profile.marketing_opt_in;
+      if (profile.marketing_opt_in) {
+        profileUpdatePayload.marketing_opt_in_at = new Date().toISOString();
+      }
+    }
+    const { data: pUpdated } = await supabase
       .from('profiles')
-      .update({
-        email: cleanEmail,
-        name: profile.name,
-        role: profile.role,
-        member_id: profile.member_id,
-        tier: profile.tier,
-        points: profile.points,
-        points_ytd: profile.points_ytd,
-        qr_token: profile.qr_token,
-      })
+      .update(profileUpdatePayload)
       .eq('id', validId)
       .select('id, points');
 
@@ -230,6 +237,8 @@ export async function syncProfileAndUsersTables(profile: User, phone?: string): 
           points: profile.points,
           points_ytd: profile.points_ytd,
           qr_token: profile.qr_token,
+          marketing_opt_in: Boolean(profile.marketing_opt_in),
+          marketing_opt_in_at: profile.marketing_opt_in ? new Date().toISOString() : null,
           created_at: profile.created_at || new Date().toISOString(),
         });
         if (pErr) console.warn('Supabase profiles insert warning:', pErr.message);
@@ -433,7 +442,8 @@ export async function supabaseSignUp(
   email: string,
   password: string,
   name: string,
-  phone?: string
+  phone?: string,
+  marketingOptIn: boolean = false
 ) {
   const emailSec = validateEmailSecurity(email);
   if (!emailSec.valid) {
@@ -486,6 +496,7 @@ export async function supabaseSignUp(
             name: cleanName,
             phone: phone?.trim() || '',
             member_id: memberId,
+            marketing_opt_in: Boolean(marketingOptIn),
           },
         },
       }),
@@ -535,6 +546,7 @@ export async function supabaseSignUp(
     points_ytd: 250,
     qr_token: buildMemberQrToken(memberId),
     created_at: new Date().toISOString(),
+    marketing_opt_in: Boolean(marketingOptIn),
   };
 
   // Await sync to 'profiles' and 'users' tables before returning so member is guaranteed to be saved in Supabase
@@ -806,6 +818,7 @@ export async function fetchProfileFromSupabase(
         qr_token: resolvedQrToken,
         created_at: profileData.created_at || legacyUser?.joined_at || new Date().toISOString(),
         suspended: legacyUser?.suspended || false,
+        marketing_opt_in: Boolean(profileData.marketing_opt_in),
       };
 
       // If 'profiles' had stale points or missing qr_token/member_id, sync it while the user is authenticated
@@ -1304,6 +1317,7 @@ export async function fetchAllMembersFromSupabase(searchQuery?: string): Promise
           qr_token: buildMemberQrToken(memberId, p.qr_token),
           created_at: p.created_at || uRow?.joined_at || new Date().toISOString(),
           suspended: Boolean(p.suspended || uRow?.suspended),
+          marketing_opt_in: Boolean(p.marketing_opt_in),
         });
       }
     }
@@ -1837,6 +1851,28 @@ export async function logVisitInSupabaseOrStore(qrText: string, pointsDelta: num
   }
 
   return null;
+}
+
+export async function updateMarketingConsentInSupabase(userId: string, optIn: boolean): Promise<boolean> {
+  try {
+    const { error } = await supabase
+      .from('profiles')
+      .update({
+        marketing_opt_in: optIn,
+        marketing_opt_in_at: optIn ? new Date().toISOString() : null,
+      })
+      .eq('id', userId);
+    if (!error) {
+      const cached = getCachedUser();
+      if (cached && cached.id === userId) {
+        setCachedUser({ ...cached, marketing_opt_in: optIn });
+      }
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export async function fetchUserRedemptionsFromSupabase(userId?: string): Promise<any[]> {

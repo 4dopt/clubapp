@@ -140,7 +140,7 @@ export function AdminMembers() {
 
   const handleExportMembersCsv = () => {
     const rows = [
-      ['Member ID', 'Name', 'Email', 'Tier', 'Points Balance', 'Total Points Earned', 'Status'],
+      ['Member ID', 'Name', 'Email', 'Tier', 'Points Balance', 'Total Points Earned', 'Marketing Opt-In', 'Status'],
       ...members.map((m) => [
         sanitizeCsvCell(m.member_id),
         `"${sanitizeCsvCell(m.name).replace(/"/g, '""')}"`,
@@ -148,6 +148,7 @@ export function AdminMembers() {
         sanitizeCsvCell(m.tier),
         String(m.points ?? 0),
         String(m.points_ytd ?? m.points ?? 0),
+        m.marketing_opt_in ? 'Yes' : 'No',
         m.suspended ? 'Paused' : 'Active',
       ]),
     ];

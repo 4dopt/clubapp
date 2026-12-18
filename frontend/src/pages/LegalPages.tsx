@@ -161,7 +161,7 @@ export function PrivacyPolicy() {
           3. How &amp; Why We Process Your Data (Lawful Basis)
         </h2>
         <p style={{ margin: 0 }}>
-          Under the UK General Data Protection Regulation (UK GDPR) and the Data Protection Act 2018, we process your data to perform our membership contract with you: providing your Digital QR Club Pass, managing reservations, awarding and redeeming loyalty points, and sending essential transactional emails (account verification, password resets, booking confirmations, and reward vouchers). We never sell your personal data to third parties.
+          Under the UK General Data Protection Regulation (UK GDPR), Data Protection Act 2018, and Privacy and Electronic Communications Regulations (PECR): (a) we process your account, booking, and loyalty data under <strong>Contractual Necessity</strong> to provide your Digital QR Club Pass, manage reservations, award/redeem points, and send essential service emails (account verification, password resets, booking confirmations, and reward vouchers); and (b) we only send promotional club offers or newsletter emails if you explicitly tick our separate optional marketing opt-in box (<strong>Consent</strong>), which you can withdraw at any time with one tap in your <strong>Profile</strong> tab. We never sell your personal data to third parties.
         </p>
       </section>
 

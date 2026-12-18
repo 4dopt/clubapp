@@ -30,6 +30,7 @@ export interface User {
   created_at: string;
   suspended?: boolean;
   points_balance?: number;
+  marketing_opt_in?: boolean;
 }
 
 export interface Reward {

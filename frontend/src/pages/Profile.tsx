@@ -26,12 +26,12 @@ import {
 import { useAuth } from '../auth';
 import { api, Transaction } from '../api';
 import { getStoredBookings } from '../bookingsStore';
-import { deleteOwnAccountInSupabase } from '../supabaseService';
+import { deleteOwnAccountInSupabase, updateMarketingConsentInSupabase } from '../supabaseService';
 import { QrModal } from '../components/QrModal';
 import { resolveCardVisualTier } from '../components/MembershipCard';
 
 export function Profile() {
-  const { user, token, signOut, refresh } = useAuth();
+  const { user, token, signOut, refresh, setUser } = useAuth();
   const navigate = useNavigate();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,6 +40,16 @@ export function Profile() {
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [savingMarketing, setSavingMarketing] = useState(false);
+
+  const handleToggleMarketingOptIn = async () => {
+    if (!user || savingMarketing) return;
+    const nextVal = !Boolean(user.marketing_opt_in);
+    setSavingMarketing(true);
+    setUser({ ...user, marketing_opt_in: nextVal });
+    await updateMarketingConsentInSupabase(user.id, nextVal);
+    setSavingMarketing(false);
+  };
 
   const handleExportMyData = () => {
     if (!user) return;
@@ -57,6 +67,7 @@ export function Profile() {
         tier: user.tier,
         points: user.points,
         points_ytd: user.points_ytd,
+        marketing_opt_in: Boolean(user.marketing_opt_in),
         created_at: user.created_at,
       },
       bookings: myBookings,
@@ -727,6 +738,40 @@ export function Profile() {
         >
           <Lock size={16} style={{ color: 'var(--brand-green)' }} /> Privacy, Legal &amp; Data Rights
         </h3>
+
+        {/* UK PECR Marketing Email Preference Toggle */}
+        <label
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'space-between',
+            gap: '12px',
+            padding: '11px 12px',
+            marginBottom: '12px',
+            borderRadius: '12px',
+            background: Boolean(user.marketing_opt_in) ? 'var(--brand-green-subtle)' : 'var(--bg-subtle)',
+            border: Boolean(user.marketing_opt_in) ? '1px solid rgba(4, 120, 87, 0.25)' : '1px solid var(--border-color)',
+            cursor: savingMarketing ? 'wait' : 'pointer',
+          }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+              Promotional Offers &amp; Club News Emails
+            </div>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '2px', lineHeight: 1.4 }}>
+              {Boolean(user.marketing_opt_in)
+                ? 'Subscribed to Quiet-Time 2× point deals & club news. Uncheck anytime to opt out.'
+                : 'Opted out of marketing emails (you still receive essential booking & voucher emails).'}
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={Boolean(user.marketing_opt_in)}
+            disabled={savingMarketing}
+            onChange={handleToggleMarketingOptIn}
+            style={{ marginTop: '3px', accentColor: 'var(--brand-green)', width: '18px', height: '18px', flexShrink: 0 }}
+          />
+        </label>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '10px' }}>
           <Link
