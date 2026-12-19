@@ -185,7 +185,7 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  // 2. Client App Crash / Unhandled Error Reports (deduplicated per fingerprint every 15 mins)
+  // 2. Client App Crash / Unhandled Error Reports (logged to DB only — Sentry handles email alerts)
   if (type === "client_error") {
     const rawMsg = String(body.message || "Unknown app error").slice(0, 900);
     const fingerprint = String(body.fingerprint || rawMsg).slice(0, 120);
@@ -194,15 +194,6 @@ Deno.serve(async (req: Request) => {
     const userAgent = String(body.user_agent || req.headers.get("User-Agent") || "").slice(0, 300);
     const userId = body.user_id ? String(body.user_id).slice(0, 80) : null;
     const userEmail = body.user_email ? String(body.user_email).slice(0, 160) : null;
-
-    // Check if this same error fingerprint already triggered an email in the last 15 minutes
-    const cutoffIso = new Date(Date.now() - 15 * 60 * 1000).toISOString();
-    const { data: recentSame } = await serviceClient
-      .from("client_error_logs")
-      .select("id")
-      .eq("fingerprint", fingerprint)
-      .gte("created_at", cutoffIso)
-      .limit(1);
 
     await serviceClient.from("client_error_logs").insert({
       fingerprint,
@@ -214,46 +205,7 @@ Deno.serve(async (req: Request) => {
       user_email: userEmail,
     });
 
-    if ((recentSame && recentSame.length > 0) || !allowClientErrorEmail()) {
-      return new Response(JSON.stringify({ ok: true, emailed: false, deduplicated: true }), {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    const html = buildAlertLayout(
-      "App Error Monitor",
-      "App Crash / Error Detected",
-      "#b91c1c",
-      `<p style="margin:0 0 12px 0;">A user hit an unhandled error in the PlayGolf app:</p>
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;font-size:13px;margin-bottom:14px;">
-        <tr><td style="padding:4px 0;color:#64748b;font-weight:600;">Error</td><td style="padding:4px 0;font-weight:800;color:#b91c1c;" align="right">${escapeHtml(rawMsg)}</td></tr>
-        <tr><td style="padding:4px 0;color:#64748b;font-weight:600;border-top:1px solid #e2e8f0;">Page URL</td><td style="padding:4px 0;color:#0f172a;" align="right">${escapeHtml(pageUrl || "Unknown")}</td></tr>
-        <tr><td style="padding:4px 0;color:#64748b;font-weight:600;border-top:1px solid #e2e8f0;">Member</td><td style="padding:4px 0;color:#0f172a;" align="right">${escapeHtml(userEmail || userId || "Guest")}</td></tr>
-        <tr><td style="padding:4px 0;color:#64748b;font-weight:600;border-top:1px solid #e2e8f0;">Device</td><td style="padding:4px 0;color:#475569;font-size:11px;" align="right">${escapeHtml(userAgent)}</td></tr>
-      </table>
-      ${
-        stack
-          ? `<pre style="background:#0f172a;color:#e2e8f0;padding:12px;border-radius:10px;font-size:11px;overflow:auto;white-space:pre-wrap;margin:0;">${escapeHtml(stack)}</pre>`
-          : ""
-      }`
-    );
-
-    const resendRes = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${resendApiKey}`,
-      },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: [OWNER_ALERT_EMAIL],
-        subject: `[PlayGolf App Error] ${rawMsg.slice(0, 70)}`,
-        html,
-      }),
-    });
-
-    return new Response(JSON.stringify({ ok: resendRes.ok, emailed: resendRes.ok }), {
+    return new Response(JSON.stringify({ ok: true, emailed: false }), {
       status: 200,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
