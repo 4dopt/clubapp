@@ -1,5 +1,6 @@
 
 import React, { Component, ErrorInfo, ReactNode } from 'react';
+import { reportClientErrorToAdmin } from '../emailService';
 
 interface Props {
   children: ReactNode;
@@ -22,6 +23,11 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('Uncaught error in component:', error, errorInfo);
+    reportClientErrorToAdmin({
+      message: error?.message || String(error),
+      stack: `${error?.stack || ''}\n${errorInfo?.componentStack || ''}`.trim(),
+      fingerprint: `react:${error?.name || 'Error'}:${(error?.message || '').slice(0, 80)}`,
+    });
   }
 
   public render() {

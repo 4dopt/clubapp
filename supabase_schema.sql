@@ -1046,3 +1046,31 @@ CREATE INDEX IF NOT EXISTS idx_security_logs_created ON public.security_audit_lo
 CREATE INDEX IF NOT EXISTS idx_daily_offer_claims_date ON public.daily_offer_claims(claim_date, user_id);
 CREATE INDEX IF NOT EXISTS idx_tier_upgrade_requests_status ON public.tier_upgrade_requests(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_support_tickets_created ON public.support_tickets(created_at DESC);
+
+-- 20. Admin Email Alerts (pg_net Webhooks for New Sign-Ups & Critical Security + Client Error Logs)
+CREATE EXTENSION IF NOT EXISTS pg_net WITH SCHEMA extensions;
+
+CREATE TABLE IF NOT EXISTS public.client_error_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  fingerprint TEXT NOT NULL,
+  message TEXT NOT NULL CHECK (char_length(message) <= 1000),
+  stack TEXT,
+  page_url TEXT,
+  user_agent TEXT,
+  user_id TEXT,
+  user_email TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.client_error_logs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Admins read client_error_logs" ON public.client_error_logs;
+CREATE POLICY "Admins read client_error_logs" ON public.client_error_logs
+  FOR SELECT TO authenticated USING (public.is_admin());
+
+DROP POLICY IF EXISTS "Anyone can insert client_error_logs" ON public.client_error_logs;
+CREATE POLICY "Anyone can insert client_error_logs" ON public.client_error_logs
+  FOR INSERT TO anon, authenticated WITH CHECK (char_length(message) > 0);
+
+CREATE INDEX IF NOT EXISTS idx_client_error_logs_created ON public.client_error_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_client_error_logs_fingerprint ON public.client_error_logs(fingerprint, created_at DESC);

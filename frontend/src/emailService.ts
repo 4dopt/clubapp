@@ -182,3 +182,45 @@ export function sendTierUpgradeRequestEmail(params: {
     },
   });
 }
+
+const REPORTED_ERROR_FINGERPRINTS = new Set<string>();
+
+export function reportClientErrorToAdmin(params: {
+  message: string;
+  stack?: string;
+  fingerprint?: string;
+}): void {
+  try {
+    const msg = (params.message || '').trim();
+    if (!msg) return;
+    // Ignore benign browser noise
+    if (
+      msg.includes('ResizeObserver loop') ||
+      msg.includes('AbortError') ||
+      msg.includes('The user aborted a request')
+    ) {
+      return;
+    }
+    const fingerprint = (params.fingerprint || msg.slice(0, 100)).trim();
+    if (REPORTED_ERROR_FINGERPRINTS.has(fingerprint)) return;
+    REPORTED_ERROR_FINGERPRINTS.add(fingerprint);
+
+    const cached = getCachedUser();
+    supabase.functions
+      .invoke('notify-admin', {
+        body: {
+          type: 'client_error',
+          fingerprint,
+          message: msg.slice(0, 900),
+          stack: (params.stack || '').slice(0, 2500),
+          page_url: typeof window !== 'undefined' ? window.location.href : '',
+          user_agent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+          user_id: cached?.id || null,
+          user_email: cached?.email || null,
+        },
+      })
+      .catch(() => {});
+  } catch {
+    /* never throw from error reporter */
+  }
+}
