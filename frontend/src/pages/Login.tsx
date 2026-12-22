@@ -45,13 +45,15 @@ import { sendWelcomeMemberEmail } from '../emailService';
 const ONBOARDING_SEEN_KEY = 'playgolf.onboarding_seen_v1';
 
 export function Login() {
+  const initialParams =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const initialTabParam = initialParams?.get('tab')?.toLowerCase();
+  const initialRefParam = (initialParams?.get('ref') || '').trim().toUpperCase();
+  const forceOnboarding = initialParams?.get('onboarding') === '1';
+
   const [showOnboarding, setShowOnboarding] = useState<boolean>(() => {
     if (isPasswordRecoveryPending()) return false;
-    try {
-      return localStorage.getItem(ONBOARDING_SEEN_KEY) !== '1';
-    } catch {
-      return true;
-    }
+    return forceOnboarding;
   });
   const dismissOnboarding = () => {
     try {
@@ -64,9 +66,17 @@ export function Login() {
   const [slideIndex, setSlideIndex] = useState<number>(0);
   const touchStartX = useRef<number | null>(null);
 
-  const [tab, setTab] = useState<'signin' | 'signup' | 'admin' | 'forgot' | 'recovery'>(() =>
-    isPasswordRecoveryPending() ? 'recovery' : 'signin'
-  );
+  const [tab, setTab] = useState<'signin' | 'signup' | 'admin' | 'forgot' | 'recovery'>(() => {
+    if (isPasswordRecoveryPending()) return 'recovery';
+    if (initialTabParam === 'signin') return 'signin';
+    if (initialTabParam === 'signup' || initialRefParam) return 'signup';
+    try {
+      // First-time visitors scanning the venue QR land directly on Sign Up for fastest onboarding
+      return localStorage.getItem(ONBOARDING_SEEN_KEY) === '1' ? 'signin' : 'signup';
+    } catch {
+      return 'signup';
+    }
+  });
 
   // Sign In fields
   const [signInEmail, setSignInEmail] = useState('');
@@ -78,8 +88,8 @@ export function Login() {
   const [signUpEmail, setSignUpEmail] = useState('');
   const [signUpPhone, setSignUpPhone] = useState('');
   const [signUpPassword, setSignUpPassword] = useState('');
-  const [signUpConfirmPassword, setSignUpConfirmPassword] = useState('');
-  const [signUpReferralCode, setSignUpReferralCode] = useState('');
+  const [signUpReferralCode, setSignUpReferralCode] = useState(initialRefParam);
+  const [showOptionalSignUpFields, setShowOptionalSignUpFields] = useState<boolean>(Boolean(initialRefParam));
   const [signUpTermsAccepted, setSignUpTermsAccepted] = useState(false);
   const [signUpMarketingOptIn, setSignUpMarketingOptIn] = useState(false);
   const [showSignUpPassword, setShowSignUpPassword] = useState(false);
@@ -215,11 +225,6 @@ export function Login() {
 
     if (signUpPassword.length < 6) {
       setError('Password must be at least 6 characters long.');
-      return;
-    }
-
-    if (signUpPassword !== signUpConfirmPassword) {
-      setError('Passwords do not match. Please double-check your password.');
       return;
     }
 
@@ -1455,9 +1460,33 @@ export function Login() {
           </form>
         )}
 
-        {/* 2. REAL SUPABASE SIGN UP FORM */}
+        {/* 2. FAST 3-FIELD SUPABASE SIGN UP FORM */}
         {tab === 'signup' && (
           <form onSubmit={handleSupabaseSignUp}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+                background: 'var(--brand-green-subtle)',
+                border: '1px solid rgba(4, 120, 87, 0.22)',
+                borderRadius: '12px',
+                padding: '9px 12px',
+                marginBottom: '14px',
+                fontSize: '0.76rem',
+                color: '#065f46',
+                fontWeight: 800,
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <Sparkles size={14} color="#047857" /> Free Digital Pass • +250 PTS Bonus
+              </span>
+              <span style={{ fontSize: '0.7rem', color: '#047857', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                ~20 sec
+              </span>
+            </div>
+
             <div className="form-group">
               <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <UserIcon size={14} /> Full Name
@@ -1465,7 +1494,7 @@ export function Login() {
               <input
                 type="text"
                 className="form-input"
-                placeholder="Enter your full name"
+                placeholder="Your name"
                 value={signUpName}
                 onChange={(e) => setSignUpName(e.target.value)}
                 autoComplete="name"
@@ -1490,30 +1519,17 @@ export function Login() {
 
             <div className="form-group">
               <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Phone size={14} /> Phone Number (Optional)
-              </label>
-              <input
-                type="tel"
-                className="form-input"
-                placeholder="+44 7700 900077"
-                value={signUpPhone}
-                onChange={(e) => setSignUpPhone(e.target.value)}
-                autoComplete="tel"
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Lock size={14} /> Password (Min 6 characters)
+                <Lock size={14} /> Create Password (Min 6 characters)
               </label>
               <div style={{ position: 'relative' }}>
                 <input
                   type={showSignUpPassword ? 'text' : 'password'}
                   className="form-input"
-                  placeholder="Create a secure password"
+                  placeholder="Min 6 characters"
                   value={signUpPassword}
                   onChange={(e) => setSignUpPassword(e.target.value)}
                   autoComplete="new-password"
+                  minLength={6}
                   required
                   style={{ paddingRight: '44px' }}
                 />
@@ -1542,33 +1558,60 @@ export function Login() {
               </div>
             </div>
 
-            <div className="form-group">
-              <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <KeyRound size={14} /> Confirm Password
-              </label>
-              <input
-                type={showSignUpPassword ? 'text' : 'password'}
-                className="form-input"
-                placeholder="Re-enter your password"
-                value={signUpConfirmPassword}
-                onChange={(e) => setSignUpConfirmPassword(e.target.value)}
-                autoComplete="new-password"
-                required
-              />
+            {/* Collapsible Optional Fields (Phone & Referral Code) */}
+            <div style={{ marginBottom: '12px' }}>
+              <button
+                type="button"
+                onClick={() => setShowOptionalSignUpFields((v) => !v)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: '2px 0',
+                  color: 'var(--brand-green)',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                }}
+              >
+                {showOptionalSignUpFields
+                  ? '− Hide optional phone & referral code'
+                  : '+ Have a friend referral code or phone number? (Optional)'}
+              </button>
             </div>
 
-            <div className="form-group">
-              <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Gift size={14} /> Friend Referral Code (Optional • +200 PTS on 1st Paid Visit)
-              </label>
-              <input
-                type="text"
-                className="form-input"
-                placeholder="e.g. PGREF-2445B5"
-                value={signUpReferralCode}
-                onChange={(e) => setSignUpReferralCode(e.target.value.toUpperCase())}
-              />
-            </div>
+            {showOptionalSignUpFields && (
+              <>
+                <div className="form-group">
+                  <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <Phone size={14} /> Phone Number (Optional)
+                  </label>
+                  <input
+                    type="tel"
+                    className="form-input"
+                    placeholder="+44 7700 900077"
+                    value={signUpPhone}
+                    onChange={(e) => setSignUpPhone(e.target.value)}
+                    autoComplete="tel"
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <Gift size={14} /> Friend Referral Code (Optional • +200 PTS on 1st Visit)
+                  </label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. PGREF-2445B5"
+                    value={signUpReferralCode}
+                    onChange={(e) => setSignUpReferralCode(e.target.value.toUpperCase())}
+                  />
+                </div>
+              </>
+            )}
 
             <label
               style={{
