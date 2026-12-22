@@ -31,13 +31,17 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   });
 
   window.addEventListener('load', () => {
-    navigator.serviceWorker
-      .register('/sw.js')
-      .then((reg) => {
-        reg.update().catch(() => {});
-      })
-      .catch((err) => {
-        console.log('SW registration failed: ', err);
-      });
+    try {
+      navigator.serviceWorker
+        .register('/sw.js')
+        .then((reg) => {
+          reg.update().catch(() => {});
+        })
+        .catch(() => {
+          /* ignore blocked/unsupported service worker environments */
+        });
+    } catch {
+      /* ignore synchronous register() throws */
+    }
   });
 }
