@@ -7,7 +7,7 @@ import React, {
   useState,
 } from 'react';
 import { type User } from './api';
-import { supabase } from './supabase';
+import { supabase, getRememberMePreference } from './supabase';
 import {
   buildMemberQrToken,
   deriveMemberIdFromUuid,
@@ -19,6 +19,7 @@ import {
   USER_CACHE_KEY,
 } from './supabaseService';
 import { isAuthorizedAdminUser } from './utils/securityGuard';
+import { claimPendingReferralForSession } from './loyaltyJourneyStore';
 
 type AuthState = {
   token: string | null;
@@ -34,6 +35,39 @@ const AuthCtx = createContext<AuthState | null>(null);
 
 const TOKEN_KEY = 'playgolf.token';
 const ADMIN_TOKEN_KEY = 'playgolf.admin_token';
+
+function readAuthToken(key: string): string | null {
+  try {
+    return localStorage.getItem(key) ?? sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeAuthToken(key: string, value: string): void {
+  try {
+    if (getRememberMePreference()) {
+      localStorage.setItem(key, value);
+      sessionStorage.removeItem(key);
+    } else {
+      sessionStorage.setItem(key, value);
+      localStorage.removeItem(key);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function clearAuthTokens(): void {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(ADMIN_TOKEN_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+  } catch {
+    /* ignore */
+  }
+}
 
 function buildInstantUserFromSession(sessionUser: any, cached: User | null): User {
   const emailStr = (sessionUser.email || '').toLowerCase();
@@ -62,7 +96,7 @@ function buildInstantUserFromSession(sessionUser: any, cached: User | null): Use
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY));
+  const [token, setToken] = useState<string | null>(() => readAuthToken(TOKEN_KEY));
   const [user, setUserState] = useState<User | null>(() => getCachedUser());
   const [loading, setLoading] = useState<boolean>(() => !getCachedUser());
 
@@ -148,19 +182,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     (async () => {
       try {
         const cached = getCachedUser();
-        const sessionRes = await Promise.race([
-          supabase.auth.getSession(),
-          new Promise<{ data: { session: any } }>((resolve) =>
-            setTimeout(() => resolve({ data: { session: null } }), 800)
-          ),
-        ]);
-        const session = sessionRes?.data?.session;
+        const SESSION_TIMEOUT = Symbol('session_timeout');
+        const sessionPromise = supabase.auth.getSession();
 
-        if (session?.user) {
+        const hydrateSession = (session: any) => {
+          if (!session?.user) return;
           const instantUser = buildInstantUserFromSession(session.user, cached);
-          localStorage.setItem(TOKEN_KEY, session.access_token);
+          writeAuthToken(TOKEN_KEY, session.access_token);
           if (instantUser.role === 'admin') {
-            localStorage.setItem(ADMIN_TOKEN_KEY, session.access_token);
+            writeAuthToken(ADMIN_TOKEN_KEY, session.access_token);
           }
           if (mounted) {
             setToken(session.access_token);
@@ -177,18 +207,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             .then((profile) => {
               if (mounted && profile) {
                 if (profile.role === 'admin') {
-                  localStorage.setItem(ADMIN_TOKEN_KEY, session.access_token);
+                  writeAuthToken(ADMIN_TOKEN_KEY, session.access_token);
                 }
                 setUserState(profile);
+              }
+              claimPendingReferralForSession(session.user).catch(() => {});
+            })
+            .catch(() => {});
+        };
+
+        const raceResult = await Promise.race([
+          sessionPromise,
+          new Promise<typeof SESSION_TIMEOUT>((resolve) =>
+            setTimeout(() => resolve(SESSION_TIMEOUT), 4500)
+          ),
+        ]);
+
+        if (raceResult === SESSION_TIMEOUT) {
+          // Slow mobile wake / network: keep cached user logged in & hydrate when getSession() finishes
+          if (mounted) setLoading(false);
+          sessionPromise
+            .then((res) => {
+              if (!mounted) return;
+              const lateSession = res?.data?.session;
+              if (lateSession?.user) {
+                hydrateSession(lateSession);
               }
             })
             .catch(() => {});
           return;
         }
 
-        // No valid Supabase Auth session — clear any stale cached session tokens
-        localStorage.removeItem(TOKEN_KEY);
-        localStorage.removeItem(ADMIN_TOKEN_KEY);
+        const session = raceResult?.data?.session;
+        if (session?.user) {
+          hydrateSession(session);
+          return;
+        }
+
+        // Truly no valid Supabase Auth session — clear stale cached session tokens
+        clearAuthTokens();
         setCachedUser(null);
         if (mounted) {
           setToken(null);
@@ -204,9 +261,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const { data } = supabase.auth.onAuthStateChange((event, session) => {
       if (
         session?.user &&
-        (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED')
+        (event === 'INITIAL_SESSION' ||
+          event === 'SIGNED_IN' ||
+          event === 'TOKEN_REFRESHED' ||
+          event === 'USER_UPDATED')
       ) {
-        localStorage.setItem(TOKEN_KEY, session.access_token);
+        writeAuthToken(TOKEN_KEY, session.access_token);
         const cached = getCachedUser();
         const instantUser = buildInstantUserFromSession(session.user, cached);
         if (mounted) {
@@ -216,6 +276,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (event === 'SIGNED_IN' && cached?.id === session.user.id) {
+          claimPendingReferralForSession(session.user).catch(() => {});
           return;
         }
 
@@ -228,16 +289,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             .then((profile) => {
               if (mounted && profile) {
                 if (profile.role === 'admin') {
-                  localStorage.setItem(ADMIN_TOKEN_KEY, session.access_token);
+                  writeAuthToken(ADMIN_TOKEN_KEY, session.access_token);
                 }
                 setUserState(profile);
               }
+              claimPendingReferralForSession(session.user).catch(() => {});
             })
             .catch(() => {});
         }, 0);
       } else if (event === 'SIGNED_OUT') {
-        localStorage.removeItem(TOKEN_KEY);
-        localStorage.removeItem(ADMIN_TOKEN_KEY);
+        clearAuthTokens();
         setCachedUser(null);
         if (mounted) {
           setToken(null);
@@ -343,19 +404,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [user?.id]);
 
   const signIn = useCallback(async (t: string, u: User) => {
-    localStorage.setItem(TOKEN_KEY, t);
+    writeAuthToken(TOKEN_KEY, t);
     if (u?.role === 'admin') {
-      localStorage.setItem(ADMIN_TOKEN_KEY, t);
+      writeAuthToken(ADMIN_TOKEN_KEY, t);
     }
     setCachedUser(u);
     setToken(t);
     setUserState(u);
     setLoading(false);
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (data?.session?.user) {
+          claimPendingReferralForSession(data.session.user).catch(() => {});
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const signOut = useCallback(async () => {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(ADMIN_TOKEN_KEY);
+    clearAuthTokens();
     setCachedUser(null);
     setToken(null);
     setUserState(null);

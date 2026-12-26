@@ -8,7 +8,8 @@ export type ClubEmailType =
   | 'reward_redemption'
   | 'welcome_member'
   | 'support_inquiry'
-  | 'tier_upgrade_request';
+  | 'tier_upgrade_request'
+  | 'app_launch_invite';
 
 interface InvokeEmailParams {
   type: ClubEmailType;
@@ -179,6 +180,21 @@ export function sendTierUpgradeRequestEmail(params: {
       reference_code: params.reference_code,
       requested_tier: params.requested_tier,
       price_gbp: params.price_gbp,
+    },
+  });
+}
+
+export function sendAppLaunchInviteEmail(params: {
+  to_email: string;
+  recipient_name?: string;
+  referral_code?: string;
+}): Promise<boolean> {
+  return invokeClubEmail({
+    type: 'app_launch_invite',
+    to_email: params.to_email,
+    data: {
+      recipient_name: params.recipient_name,
+      referral_code: params.referral_code,
     },
   });
 }

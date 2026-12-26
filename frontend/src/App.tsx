@@ -11,7 +11,7 @@ import { Login } from './pages/Login';
 
 // Code-split member, legal & admin routes so initial mobile load stays fast and light
 const Dashboard = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.Dashboard })));
-const GolfJourney = lazy(() => import('./pages/GolfJourney').then((m) => ({ default: m.GolfJourney })));
+const Offers = lazy(() => import('./pages/Offers').then((m) => ({ default: m.Offers })));
 const Rewards = lazy(() => import('./pages/Rewards').then((m) => ({ default: m.Rewards })));
 const Booking = lazy(() => import('./pages/Booking').then((m) => ({ default: m.Booking })));
 const BookingDrivingRange = lazy(() =>
@@ -149,13 +149,14 @@ function AppRoutes() {
               }
             />
             <Route
-              path="/journey"
+              path="/offers"
               element={
                 <ProtectedRoute>
-                  <GolfJourney />
+                  <Offers />
                 </ProtectedRoute>
               }
             />
+            <Route path="/journey" element={<Navigate to="/offers" replace />} />
             <Route
               path="/rewards"
               element={

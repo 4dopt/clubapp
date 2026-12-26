@@ -299,7 +299,7 @@ export function AdminScan() {
               foundBk.user_member_id || foundBk.user_id,
               foundBk.activity_id
             );
-            awardedPts = verification.pointsAwarded + (verification.verifiedReferral ? 200 : 0);
+            awardedPts = verification.pointsAwarded;
             verifiedReferral = verification.verifiedReferral;
             if (awardedPts > 0) {
               try {
@@ -312,6 +312,14 @@ export function AdminScan() {
                 await refresh().catch(() => {});
               } catch {
                 /* ignore points error */
+              }
+            } else if (verifiedReferral) {
+              try {
+                const m = await adminApi.getMember(token, foundBk.user_member_id || foundBk.user_id);
+                newPoints = m?.points ?? 0;
+                await refresh().catch(() => {});
+              } catch {
+                /* ignore points lookup error */
               }
             }
           }
@@ -342,7 +350,7 @@ export function AdminScan() {
         // 3. Member Digital Card QR Pass (QR_MEMBER_..., PG-..., Member ID, etc.)
         // Also check if this member has a pending Tier Upgrade reservation waiting at reception!
         const verification = await recordVerifiedReceptionVisit(qrText, 'driving-range');
-        const totalToCredit = verification.pointsAwarded + (verification.verifiedReferral ? 200 : 0);
+        const totalToCredit = verification.pointsAwarded;
         let memberName = 'Member';
         let memberId = qrText;
         let resolvedUserId = '';
@@ -362,6 +370,9 @@ export function AdminScan() {
             memberId = m?.member_id || qrText;
             resolvedUserId = m?.id || '';
             newPoints = m?.points ?? 0;
+            if (verification.verifiedReferral) {
+              await refresh().catch(() => {});
+            }
           } catch {
             /* fallback */
           }
@@ -654,6 +665,27 @@ export function AdminScan() {
               {scanResult.title}
             </h2>
           </div>
+
+          {scanResult.verifiedReferral && (
+            <div
+              style={{
+                background: '#fffbeb',
+                border: '1.5px solid #f59e0b',
+                padding: '16px',
+                borderRadius: '16px',
+                color: '#92400e',
+                marginBottom: '16px',
+                textAlign: 'center',
+              }}
+            >
+              <div style={{ fontSize: '0.76rem', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                🤝 FRIEND REFERRAL VERIFIED (1ST VISIT)
+              </div>
+              <div style={{ fontSize: '0.98rem', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
+                +200 Bonus Points added to {scanResult.verifiedReferral.friendName} &amp; Referrer!
+              </div>
+            </div>
+          )}
 
           {/* FULL BOOKING RECEPTION SERVICE SHEET */}
           {scanResult.type === 'booking' && scanResult.booking && (
@@ -1199,27 +1231,6 @@ export function AdminScan() {
                   Member ID: {scanResult.memberId}
                 </div>
               </div>
-
-              {scanResult.verifiedReferral && (
-                <div
-                  style={{
-                    background: '#fffbeb',
-                    border: '1.5px solid #f59e0b',
-                    padding: '16px',
-                    borderRadius: '16px',
-                    color: '#92400e',
-                    marginBottom: '16px',
-                    textAlign: 'center',
-                  }}
-                >
-                  <div style={{ fontSize: '0.76rem', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    🤝 FRIEND REFERRAL VERIFIED (1ST VISIT)
-                  </div>
-                  <div style={{ fontSize: '0.98rem', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
-                    +200 Bonus Points added to {scanResult.verifiedReferral.friendName} &amp; Referrer!
-                  </div>
-                </div>
-              )}
 
               {scanResult.type === 'upgrade' && scanResult.upgradeReq ? (
                 <div

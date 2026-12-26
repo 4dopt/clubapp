@@ -21,6 +21,12 @@ import {
   QrCode,
   ShieldCheck,
   AlertCircle,
+  Tag,
+  Gift,
+  Users,
+  UserPlus,
+  Zap,
+  Bell,
 } from 'lucide-react';
 import { useAuth } from '../auth';
 import { supabase } from '../supabase';
@@ -29,7 +35,7 @@ import { sendSupportInquiryEmail } from '../emailService';
 
 interface FaqItem {
   id: string;
-  category: 'points' | 'booking' | 'rewards' | 'app';
+  category: 'points' | 'offers' | 'booking' | 'rewards' | 'app';
   question: string;
   answer: string;
   icon: React.ReactNode;
@@ -41,7 +47,7 @@ export function HelpSupport() {
 
   // Search and category filters
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<'all' | 'points' | 'booking' | 'rewards' | 'app'>('all');
+  const [selectedCategory, setSelectedCategory] = useState<'all' | 'points' | 'offers' | 'booking' | 'rewards' | 'app'>('all');
   const [expandedFaqId, setExpandedFaqId] = useState<string | null>('faq_1');
 
   // Contact Form state
@@ -72,7 +78,7 @@ export function HelpSupport() {
       icon: <Award size={16} color="#d97706" />,
       question: 'How do I earn loyalty points on my visits?',
       answer:
-        'You earn 100 points per visit checked in at reception (or 200 points during Quiet-Time off-peak hours), plus 5 points for every £1 spent across PlayGolf Northwick Park—including Driving Range ball buckets, 9-Hole green fees, Putt Crazy minigolf, Interactive AR Darts, and Clubhouse food & drinks. Simply present your digital QR pass at reception or the till.',
+        'New members receive a +250 PTS Welcome Bonus when signing up for free. You earn +100 PTS per reception check-in (1 visit per day anti-passback), or +200 PTS during 2× Quiet-Time off-peak hours (Mon–Thu, 09:00–16:00). You can also earn extra points from the Daily Free Spin wheel (plus a 7-day streak bonus), Bring a Mate friend referrals (+200 PTS each on your friend’s first verified visit), and qualifying club spend when staff scan your Member QR Pass.',
     },
     {
       id: 'faq_2',
@@ -80,12 +86,52 @@ export function HelpSupport() {
       icon: <Sparkles size={16} color="#059669" />,
       question: 'What are the membership tiers and how do I upgrade?',
       answer:
-        'All players start at Club Member (Green). When you reach 1,000 points you unlock Silver Tier (10% discount on bookings). At 10,000 points you reach Gold Tier (15% discount + exclusive flash deals). At 20,000 points you achieve Platinum Tier (25% off + VIP bay priority). Your points automatically upgrade your digital pass.',
+        'All players start at Club Member (Green). Silver (1,000 PTS or £10/mo) unlocks 10% off bookings, 1.25× points multiplier, and +300 instant bonus PTS. Gold (10,000 PTS or £20/mo) unlocks 15% off bookings, 1.5× points multiplier, a monthly 100-ball range bucket, and +600 instant bonus PTS. Platinum VIP (20,000 PTS or £30/mo) unlocks 25% off bookings, 2× double points, two monthly 100-ball buckets, and +1,500 instant bonus PTS. Tiers upgrade automatically as you earn points, or you can request a Pay-at-Reception upgrade under Profile → Upgrade Tier and show your PG-UPG-... QR pass at the desk.',
+    },
+    {
+      id: 'faq_offers_daily',
+      category: 'offers',
+      icon: <Tag size={16} color="#047857" />,
+      question: 'How does the Offers page & Offer of the Day work?',
+      answer:
+        'Tap the Offers tab in the bottom navigation bar to view today’s live Offer of the Day (rotating Monday–Sunday), browse the interactive 7-day calendar to preview upcoming deals, and filter Club Specials by Driving Range, Golf & Games, Food & Drink, or Pro Shop. Tap "Claim Today’s Pass" to generate a single-use Reception QR Pass (or copy the promo code) valid until midnight.',
+    },
+    {
+      id: 'faq_daily_spin',
+      category: 'offers',
+      icon: <Zap size={16} color="#d97706" />,
+      question: 'How does the Daily Free Spin wheel work?',
+      answer:
+        'On the Offers page, tap the floating Free Spin button on the right side of the screen (it shows a live countdown timer to the UK midnight reset at 00:00 Europe/London once you’ve spun). You get 1 free spin per day to win +10, +20, +35, +50, or +100 PTS Jackpot, 10% Off promo codes (SPIN10SHOP for Pro Shop or SPIN10BAY for Range Bays), or an instant 25 Free Range Balls QR voucher scannable at reception. Spinning 7 days in a row awards a +50 PTS streak bonus.',
+    },
+    {
+      id: 'faq_referral_how',
+      category: 'offers',
+      icon: <Users size={16} color="#059669" />,
+      question: 'How does Bring a Mate (Friend Referrals) work?',
+      answer:
+        'Open Offers → VIP Guest Pass and tap "Share Invite" or "Copy" your personal PGREF-... guest code. Your invite link opens straight to Sign Up with your referral code pre-filled automatically—friends never need to re-enter or re-verify it later, even if they confirm their email on another device (it links automatically on their first sign-in). Zero points are awarded at signup to prevent abuse; as soon as Reception scans your friend’s Member QR Pass or Booking Pass on their first visit, +200 PTS is credited automatically to both accounts.',
+    },
+    {
+      id: 'faq_referral_register',
+      category: 'offers',
+      icon: <UserPlus size={16} color="#0284c7" />,
+      question: 'What is "Register → Save Friend Referral" on the Offers page?',
+      answer:
+        'This is an optional manual backup if a friend signed up without using your invite link or hasn’t signed up yet. Tap "Register" on your VIP Guest Pass card, enter your friend’s name and email address, and tap "Save Friend Referral" to log a pending referral (max 5 pending per member; self-referrals and duplicates are blocked). When Reception scans their QR pass on their first visit, the app matches their email and automatically credits +200 PTS to both accounts. Tip: always enter your friend’s email address (rather than only a PG-ID) so it syncs reliably to the Reception scanner across devices.',
+    },
+    {
+      id: 'faq_booking_how',
+      category: 'booking',
+      icon: <Calendar size={16} color="#0284c7" />,
+      question: 'How do I book Range Bays, 9-Hole Golf, Putt Crazy, or AR Darts?',
+      answer:
+        'Open the Book tab to pick your activity, date, time slot, party size, optional equipment hire, and Clubhouse or Blue Zenzer food & drink pre-orders. You’ll receive an instant Booking Pass (PG-BK... QR code) and can choose Pay at Desk where available. Show the QR code at reception on arrival to check in, earn visit points, and trigger any pre-ordered items for the kitchen or desk.',
     },
     {
       id: 'faq_3',
       category: 'booking',
-      icon: <Calendar size={16} color="#0284c7" />,
+      icon: <Gift size={16} color="#059669" />,
       question: 'Are there any extra booking fees when reserving via the app?',
       answer:
         'None at all! All reservations made through the PlayGolf direct app incur 0% commission and zero booking fees (£0.00). 100% of your ticket price goes towards your session and earns member loyalty points.',
@@ -110,17 +156,17 @@ export function HelpSupport() {
       id: 'faq_6',
       category: 'rewards',
       icon: <Ticket size={16} color="#ea580c" />,
-      question: 'How do I redeem my points for free range balls or coffee?',
+      question: 'How do I redeem my points for free range balls, coffee, or discounts?',
       answer:
-        'Head to the "Rewards" tab at the bottom of the screen. Tap "Redeem" on any unlocked reward item (e.g., 100 Free Balls for 500 PTS, Free Barista Coffee for 200 PTS). The app generates a single-use QR voucher that reception or bar staff scan in 2 seconds.',
+        'Head to the Rewards tab at the bottom of the screen and tap "Redeem" on any unlocked perk—for example, the Early Win barista coffee or 30-ball warm-up basket (50 PTS), Clubhouse Coffee & Pastry (120 PTS), 100 Range Balls (150 PTS), plus Pro Shop (PLAYGOLF20) and Putt Crazy (PUTT2FOR1) discount codes. The app generates a single-use QR voucher that reception or Clubhouse bar staff scan in seconds.',
     },
     {
       id: 'faq_7',
       category: 'app',
       icon: <QrCode size={16} color="#047857" />,
-      question: 'How does reception scan my member pass?',
+      question: 'How does reception scan my Member Pass, Bookings, and Vouchers?',
       answer:
-        'Tap "Show QR Pass" on your Dashboard or Profile. Present the high-contrast QR code to the counter scanner or reception tablet. Staff check you in, verify your VIP status, or apply daily offers instantaneously.',
+        'Tap "Show QR Pass" on your Dashboard or Profile, or open any Booking Pass (PG-BK...), Offer of the Day pass, Daily Spin 25-ball voucher, Reward QR voucher, or Tier Upgrade pass (PG-UPG-...). Present the high-contrast QR code to the counter barcode scanner or reception tablet—staff log your visit, verify referrals, fulfill vouchers, or activate tier upgrades in seconds.',
     },
     {
       id: 'faq_8',
@@ -129,6 +175,14 @@ export function HelpSupport() {
       question: 'Can I install this app on my iPhone or Android home screen?',
       answer:
         'Yes! PlayGolf is a progressive web app (PWA). On iPhone Safari, tap the Share icon and select "Add to Home Screen". On Android Chrome, tap the three dots and choose "Install App" or "Add to Home screen" for instant 1-tap access with zero App Store download.',
+    },
+    {
+      id: 'faq_notifications',
+      category: 'app',
+      icon: <Bell size={16} color="#0f766e" />,
+      question: 'How do I manage notifications, email verification, or password resets?',
+      answer:
+        'Tap the bell icon to open the Notification Center for live points, booking, and 2× offer alerts, and use the Marketing Opt-In toggle in your Profile to manage club email updates. If you forget your password or need a new confirmation link, use the "Forgot Password" or "Resend Verification Email" options directly on the Login screen.',
     },
   ];
 
@@ -267,7 +321,7 @@ export function HelpSupport() {
           Help & Support
         </h2>
         <p style={{ fontSize: '0.82rem', color: '#94a3b8', margin: 0, lineHeight: 1.45 }}>
-          Search our member knowledge base or connect directly with our Northwick Park front-desk team via WhatsApp and email.
+          Search our member knowledge base or connect directly with our Northwick Park front-desk team via email, phone, or the support form below.
         </p>
 
         {/* Search Input */}
@@ -287,7 +341,7 @@ export function HelpSupport() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search guides, points, bookings, vouchers..."
+            placeholder="Search offers, daily spin, referrals, points, bookings..."
             style={{
               width: '100%',
               padding: '12px 14px 12px 42px',
@@ -438,6 +492,7 @@ export function HelpSupport() {
         >
           {[
             { id: 'all', label: 'All Topics' },
+            { id: 'offers', label: 'Offers & Referrals' },
             { id: 'points', label: 'VIP & Points' },
             { id: 'booking', label: 'Bookings' },
             { id: 'rewards', label: 'Rewards' },
@@ -708,6 +763,7 @@ export function HelpSupport() {
                 }}
               >
                 <option value="General Question">General Question</option>
+                <option value="Offers, Daily Spin & Referrals">Offers, Daily Spin & Referrals</option>
                 <option value="Points & Loyalty Balance">Points & Loyalty Balance</option>
                 <option value="Booking Modification / Cancellation">Booking Modification / Cancellation</option>
                 <option value="Kids Party / Corporate Enquiry">Kids Party / Corporate Enquiry</option>

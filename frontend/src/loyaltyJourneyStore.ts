@@ -56,6 +56,99 @@ export interface LoyaltyJourneyState {
 const JOURNEY_STORAGE_KEY = 'playgolf.loyalty_journey_v2';
 const REFERRALS_REGISTRY_KEY = 'playgolf.referrals_registry_v1';
 const VISIT_ANTI_PASSBACK_KEY = 'playgolf.visit_dates_by_member_v1';
+const PENDING_SIGNUP_REFERRAL_KEY = 'playgolf.pending_signup_referral_v1';
+const CLAIMED_REFERRAL_PREFIX = 'playgolf.referral_claimed_v1_';
+const inFlightReferralClaims = new Set<string>();
+
+export function savePendingSignupReferralCode(code: string): void {
+  const cleanCode = (code || '')
+    .replace(/[<>]/g, '')
+    .trim()
+    .toUpperCase()
+    .slice(0, 40);
+  if (!cleanCode) return;
+  try {
+    localStorage.setItem(PENDING_SIGNUP_REFERRAL_KEY, cleanCode);
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+export async function claimPendingReferralForSession(
+  sessionUser: { id: string; user_metadata?: Record<string, any> } | null | undefined
+): Promise<{ ok: boolean; reason?: string }> {
+  if (!sessionUser?.id) {
+    return { ok: false, reason: 'no_user' };
+  }
+
+  const metaCode = String(sessionUser.user_metadata?.referred_by_code || '')
+    .replace(/[<>]/g, '')
+    .trim()
+    .toUpperCase();
+  let localCode = '';
+  let alreadyClaimed = false;
+  try {
+    localCode = String(localStorage.getItem(PENDING_SIGNUP_REFERRAL_KEY) || '')
+      .replace(/[<>]/g, '')
+      .trim()
+      .toUpperCase();
+    alreadyClaimed = Boolean(localStorage.getItem(CLAIMED_REFERRAL_PREFIX + sessionUser.id));
+  } catch {
+    /* ignore storage errors */
+  }
+
+  if (alreadyClaimed && !localCode) {
+    return { ok: true, reason: 'already_claimed' };
+  }
+
+  const code = metaCode || localCode;
+  if (!code) {
+    return { ok: false, reason: 'empty_code' };
+  }
+
+  if (inFlightReferralClaims.has(sessionUser.id)) {
+    return { ok: false, reason: 'in_flight' };
+  }
+
+  inFlightReferralClaims.add(sessionUser.id);
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData?.session?.user) {
+      return { ok: false, reason: 'unauthenticated' };
+    }
+
+    const { data, error } = await supabase.rpc('rpc_register_referral', {
+      p_referral_code: code,
+    });
+    if (error) {
+      return { ok: false, reason: error.message };
+    }
+
+    const result = (data && typeof data === 'object' ? data : {}) as {
+      ok?: boolean;
+      reason?: string;
+    };
+
+    if (
+      result.ok === true ||
+      result.reason === 'invalid_code' ||
+      result.reason === 'empty_code'
+    ) {
+      try {
+        localStorage.setItem(CLAIMED_REFERRAL_PREFIX + sessionUser.id, code);
+        localStorage.removeItem(PENDING_SIGNUP_REFERRAL_KEY);
+      } catch {
+        /* ignore storage errors */
+      }
+    }
+
+    return { ok: Boolean(result.ok), reason: result.reason };
+  } catch (err: any) {
+    return { ok: false, reason: err?.message || 'rpc_failed' };
+  } finally {
+    inFlightReferralClaims.delete(sessionUser.id);
+  }
+}
 
 export function getTodayIsoDate(): string {
   return new Date().toISOString().split('T')[0];
@@ -634,18 +727,23 @@ export async function verifyReferralOnReceptionScan(
   _scannedName?: string,
   scannedEmail?: string
 ): Promise<FriendReferral | null> {
-  const cleanId = (scannedIdentifier || '').replace(/^QR_MEMBER_/i, '').trim().toUpperCase();
+  const rawTrimmed = (scannedIdentifier || '').trim();
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawTrimmed);
+  const cleanId = rawTrimmed.replace(/^QR_MEMBER_/i, '').trim().toUpperCase();
   let cleanEmail = (scannedEmail || '').trim().toLowerCase();
   let resolvedUserId = '';
   let resolvedName = _scannedName || '';
 
   // Look up member in Supabase so cross-device referrals entered on phones match on the reception tablet
   try {
-    if (!cleanEmail && cleanId) {
+    if ((!cleanEmail || !resolvedUserId) && cleanId) {
+      const orFilter = isUuid
+        ? `id.eq.${rawTrimmed},member_id.eq.${cleanId},qr_token.eq.QR_MEMBER_${cleanId}`
+        : `member_id.eq.${cleanId},qr_token.eq.QR_MEMBER_${cleanId}`;
       const { data: prof } = await supabase
         .from('profiles')
         .select('id, email, name, member_id')
-        .or(`member_id.eq.${cleanId},qr_token.eq.QR_MEMBER_${cleanId}`)
+        .or(orFilter)
         .maybeSingle();
       if (prof) {
         cleanEmail = (prof.email || '').trim().toLowerCase();
@@ -666,7 +764,7 @@ export async function verifyReferralOnReceptionScan(
 
       const { data: dbRef } = await query.maybeSingle();
       if (dbRef) {
-        await supabase
+        const { data: updatedRefRows, error: refUpdateErr } = await supabase
           .from('referrals')
           .update({
             status: 'verified',
@@ -674,7 +772,13 @@ export async function verifyReferralOnReceptionScan(
             referred_user_id: resolvedUserId || dbRef.referred_user_id,
             verified_at: new Date().toISOString(),
           })
-          .eq('id', dbRef.id);
+          .eq('id', dbRef.id)
+          .eq('status', 'pending')
+          .select('id');
+
+        if (refUpdateErr || !updatedRefRows || updatedRefRows.length === 0) {
+          return null;
+        }
 
         if (dbRef.referrer_user_id) {
           await adjustMemberPointsInSupabase(

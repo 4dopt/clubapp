@@ -49,7 +49,8 @@ type EmailType =
   | "reward_redemption"
   | "welcome_member"
   | "support_inquiry"
-  | "tier_upgrade_request";
+  | "tier_upgrade_request"
+  | "app_launch_invite";
 
 interface EmailRequestPayload {
   type: EmailType;
@@ -531,6 +532,134 @@ function buildEmailContent(
     };
   }
 
+  if (type === "app_launch_invite") {
+    const rawRecipient = String(data.recipient_name || "").trim();
+    const fallbackName = memberName && memberName.trim().toLowerCase() !== "member" ? memberName.trim() : "";
+    const greetingName = rawRecipient || fallbackName;
+    const greetingHtml = greetingName
+      ? `Hi <strong>${escapeHtml(greetingName)}</strong>,`
+      : "Hi there,";
+    const refCode = String(data.referral_code || "").trim();
+    const signupUrl = refCode
+      ? `${APP_BASE_URL}/login?tab=signup&ref=${encodeURIComponent(refCode)}`
+      : `${APP_BASE_URL}/login?tab=signup`;
+
+    const bodyHtml = `
+      <p style="margin:0 0 14px 0;font-size:15px;color:#0f172a;">
+        ${greetingHtml}
+      </p>
+      <p style="margin:0 0 22px 0;color:#475569;">
+        We&rsquo;ve launched the new <strong>PlayGolf Digital Membership App</strong> &mdash; and it&rsquo;s completely <strong>free to join</strong> with no subscription or card required. Sign up today and we&rsquo;ll treat you to <strong>50 free range balls</strong> on your next visit to Northwick Park.
+      </p>
+
+      <!-- Highlighted Voucher Card -->
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#fffbeb;border:2px solid #f59e0b;border-radius:16px;overflow:hidden;margin-bottom:24px;">
+        <tr>
+          <td align="center" style="padding:22px 20px;">
+            <div style="font-size:10px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#b45309;margin-bottom:6px;">
+              &#9733; New Member Welcome Gift
+            </div>
+            <div style="font-size:26px;font-weight:900;color:#064e3b;letter-spacing:0.02em;line-height:1.2;">
+              50 FREE RANGE BALLS
+            </div>
+            <div style="font-size:13px;color:#78350f;margin-top:6px;">
+              Redeemable on your next visit at PlayGolf Northwick Park Driving Range
+            </div>
+            <table role="presentation" cellspacing="0" cellpadding="0" style="margin-top:14px;">
+              <tr>
+                <td style="padding:0 3px 4px 3px;">
+                  <span style="display:inline-block;background-color:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;font-size:10px;font-weight:800;padding:4px 9px;border-radius:999px;">
+                    100% Free to Join
+                  </span>
+                </td>
+                <td style="padding:0 3px 4px 3px;">
+                  <span style="display:inline-block;background-color:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;font-size:10px;font-weight:800;padding:4px 9px;border-radius:999px;">
+                    No Card Required
+                  </span>
+                </td>
+                <td style="padding:0 3px 4px 3px;">
+                  <span style="display:inline-block;background-color:#fef3c7;border:1px solid #fcd34d;color:#92400e;font-size:10px;font-weight:800;padding:4px 9px;border-radius:999px;">
+                    +250 Welcome Bonus Points
+                  </span>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+
+      <!-- How to Claim 3-Step Card -->
+      <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:#0f172a;margin:0 0 10px 0;">
+        How to Claim Your 50 Free Balls
+      </div>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:14px 18px;font-size:13px;color:#334155;margin-bottom:22px;">
+        <tr>
+          <td style="padding:7px 0;"><strong>1. Sign up free in 30 seconds:</strong> Tap the button below to create your free PlayGolf Digital Membership (no card needed).</td>
+        </tr>
+        <tr>
+          <td style="padding:7px 0;border-top:1px solid #e2e8f0;"><strong>2. Unlock your Digital Club Pass:</strong> Your personal QR Member Pass appears immediately on your phone.</td>
+        </tr>
+        <tr>
+          <td style="padding:7px 0;border-top:1px solid #e2e8f0;"><strong>3. Scan at Reception on your next visit:</strong> Show your pass at the Northwick Park desk to collect your <strong>50 free range balls</strong> and earn loyalty points.</td>
+        </tr>
+      </table>
+
+      <!-- What You Get Free in the App -->
+      <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:#0f172a;margin:0 0 10px 0;">
+        What You Get Free in the App
+      </div>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:18px;">
+        <tr>
+          <td width="50%" valign="top" style="padding:0 6px 8px 0;">
+            <div style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;font-size:12px;line-height:1.5;color:#334155;">
+              <strong style="color:#064e3b;display:block;margin-bottom:2px;">&#9971; Quick Booking</strong>
+              Book TrackMan 4 bays &amp; 9-hole tee times in seconds.
+            </div>
+          </td>
+          <td width="50%" valign="top" style="padding:0 0 8px 6px;">
+            <div style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;font-size:12px;line-height:1.5;color:#334155;">
+              <strong style="color:#064e3b;display:block;margin-bottom:2px;">&#11088; Points Every Visit</strong>
+              Scan at reception to build your balance automatically.
+            </div>
+          </td>
+        </tr>
+        <tr>
+          <td width="50%" valign="top" style="padding:0 6px 0 0;">
+            <div style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;font-size:12px;line-height:1.5;color:#334155;">
+              <strong style="color:#064e3b;display:block;margin-bottom:2px;">&#127873; Free Perks &amp; Rewards</strong>
+              Redeem points for range buckets, caf&eacute; treats &amp; Pro Shop gear.
+            </div>
+          </td>
+          <td width="50%" valign="top" style="padding:0 0 0 6px;">
+            <div style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;font-size:12px;line-height:1.5;color:#334155;">
+              <strong style="color:#064e3b;display:block;margin-bottom:2px;">&#128293; Daily Club Offers</strong>
+              Unlock member-only deals &amp; quiet-time bonus points.
+            </div>
+          </td>
+        </tr>
+      </table>
+
+      <p style="margin:0;font-size:11px;color:#94a3b8;line-height:1.5;">
+        Free to join. Valid for new PlayGolf Digital Member App sign-ups &mdash; show your Digital Club Pass at Northwick Park reception on your next visit. One 50-ball welcome gift per new member.
+      </p>
+    `;
+
+    return {
+      subject: "Claim 50 FREE Range Balls — Join the New PlayGolf App Free!",
+      html: wrapPlayGolfLayout({
+        preheader:
+          "Sign up free in 30 seconds to unlock your PlayGolf Digital Club Pass, 50 free range balls on your next visit & +250 welcome bonus points.",
+        badgeText: "Free Launch Gift • Limited Offer",
+        heading: "Get 50 FREE Range Balls on Your Next Visit",
+        subheading:
+          "Sign up for the brand-new PlayGolf Northwick Park Member App for free — it takes less than 30 seconds.",
+        bodyHtml,
+        ctaLabel: "Sign Up Free & Claim 50 Free Balls",
+        ctaUrl: signupUrl,
+      }),
+    };
+  }
+
   // welcome_member
   const points = escapeHtml(data.points ?? 250);
   const tier = escapeHtml(data.tier || "Silver");
@@ -662,6 +791,7 @@ Deno.serve(async (req: Request) => {
     "welcome_member",
     "support_inquiry",
     "tier_upgrade_request",
+    "app_launch_invite",
   ];
   if (!body?.type || !allowedTypes.includes(body.type)) {
     return new Response(JSON.stringify({ ok: false, error: "Invalid email template type" }), {
@@ -740,6 +870,16 @@ Deno.serve(async (req: Request) => {
   if (body.type === "support_inquiry") {
     recipientEmail = CLUB_SUPPORT_EMAIL;
     replyToEmail = String(body.data?.sender_email || callerEmail || "").trim().toLowerCase() || undefined;
+  } else if (callerIsAdmin && body.type === "app_launch_invite" && body.to_email) {
+    const candidate = body.to_email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate)) {
+      return new Response(JSON.stringify({ ok: false, error: "Invalid recipient email address" }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    recipientEmail = candidate;
+    memberName = String(body.data?.recipient_name || body.data?.member_name || "");
   } else if (callerIsAdmin && body.user_id && body.user_id !== authUser.id) {
     const { data: targetProfile } = await serviceClient
       .from("profiles")

@@ -2,6 +2,59 @@ import { createClient } from '@supabase/supabase-js';
 
 const PASSWORD_RECOVERY_FLAG_KEY = 'playgolf.password_recovery_pending';
 const EMAIL_CONFIRMED_FLAG_KEY = 'playgolf.email_confirmed_callback';
+export const REMEMBER_ME_KEY = 'playgolf.remember_me_v1';
+
+export function getRememberMePreference(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return true;
+    return localStorage.getItem(REMEMBER_ME_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function setRememberMePreference(remember: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(REMEMBER_ME_KEY, remember ? '1' : '0');
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+const authStorage = {
+  getItem: (key: string): string | null => {
+    try {
+      if (getRememberMePreference()) {
+        return localStorage.getItem(key) ?? sessionStorage.getItem(key);
+      }
+      return sessionStorage.getItem(key) ?? localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  setItem: (key: string, value: string): void => {
+    try {
+      if (getRememberMePreference()) {
+        localStorage.setItem(key, value);
+        sessionStorage.removeItem(key);
+      } else {
+        sessionStorage.setItem(key, value);
+        localStorage.removeItem(key);
+      }
+    } catch {
+      /* ignore storage errors */
+    }
+  },
+  removeItem: (key: string): void => {
+    try {
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
+    } catch {
+      /* ignore storage errors */
+    }
+  },
+};
 
 function detectRecoveryInCurrentUrl(): boolean {
   if (typeof window === 'undefined') return false;
@@ -92,7 +145,7 @@ const supabaseAnonKey =
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
-    storage: window.localStorage,
+    storage: authStorage,
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: true,

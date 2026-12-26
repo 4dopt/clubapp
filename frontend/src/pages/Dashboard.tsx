@@ -1,16 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Gift, Calendar, QrCode, TrendingUp, ChevronRight, ArrowDownLeft, ArrowUpRight, Target, Zap, Trophy } from 'lucide-react';
+import { Gift, Calendar, QrCode, TrendingUp, ChevronRight, ArrowDownLeft, ArrowUpRight, Tag, Zap, Clock } from 'lucide-react';
 import { useAuth } from '../auth';
 import { MembershipCard, resolveCardVisualTier } from '../components/MembershipCard';
-import { OfferOfTheDaySection } from '../components/OfferOfTheDaySection';
-import { OffersSlider } from '../components/OffersSlider';
 import { QrModal } from '../components/QrModal';
 import { BookingPassModal } from '../components/BookingPassModal';
 import { BookingItem, getStoredBookings, syncBookingsFromSupabase } from '../bookingsStore';
-import { syncDailyOffersFromSupabase, syncDailyClaimsFromSupabase } from '../dailyOffersStore';
+import {
+  getCurrentDayOffer,
+  syncDailyOffersFromSupabase,
+  syncDailyClaimsFromSupabase,
+} from '../dailyOffersStore';
 import { api, Transaction } from '../api';
-import { getChosenRewardProgress, getVisitPointsRate } from '../loyaltyJourneyStore';
+import { getVisitPointsRate } from '../loyaltyJourneyStore';
+import { hasSpunTodayLocally } from '../dailySpinStore';
 
 export function Dashboard() {
   const { user, token, refresh } = useAuth();
@@ -59,8 +62,9 @@ export function Dashboard() {
   const nextTierTarget = visualTier === 'Green' ? 1000 : visualTier === 'Silver' ? 10000 : 20000;
   const progressPct = Math.min(100, Math.round((currentPoints / nextTierTarget) * 100));
   const pointsRemaining = Math.max(0, nextTierTarget - currentPoints);
-  const chosenGoal = getChosenRewardProgress(currentPoints);
+  const chosenOffer = getCurrentDayOffer();
   const visitRate = getVisitPointsRate();
+  const spinReady = !hasSpunTodayLocally(user.id);
 
   return (
     <div style={{ padding: '16px 0 28px 0' }}>
@@ -167,10 +171,10 @@ export function Dashboard() {
         </div>
       )}
 
-      {/* Compact Chosen Reward Goal & Golf Journey Card */}
-      {chosenGoal && (
+      {/* Compact Today's Club Offer Card linking to Offers Hub */}
+      {chosenOffer && (
         <Link
-          to="/journey"
+          to="/offers"
           style={{
             margin: '0 16px 16px 16px',
             background: 'linear-gradient(135deg, #090d16 0%, #064e3b 100%)',
@@ -191,44 +195,72 @@ export function Dashboard() {
                 fontWeight: 900,
                 textTransform: 'uppercase',
                 letterSpacing: '0.06em',
-                color: '#6ee7b7',
+                color: '#fde68a',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '5px',
               }}
             >
-              <Target size={13} /> MY CHOSEN REWARD GOAL
+              <Tag size={12} /> TODAY&rsquo;S CLUB OFFER &bull; {chosenOffer.dayName.toUpperCase()}
             </span>
-            {visitRate.isQuietTime && (
-              <span
-                style={{
-                  background: '#fbbf24',
-                  color: '#090d16',
-                  fontSize: '0.62rem',
-                  fontWeight: 900,
-                  padding: '2px 8px',
-                  borderRadius: '999px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '3px',
-                }}
-              >
-                <Zap size={10} /> 2× QUIET-TIME ACTIVE
-              </span>
-            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+              {spinReady && (
+                <span
+                  style={{
+                    background: 'linear-gradient(135deg, #fbbf24 0%, #d97706 100%)',
+                    color: '#090d16',
+                    fontSize: '0.6rem',
+                    fontWeight: 900,
+                    padding: '2px 8px',
+                    borderRadius: '999px',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  Free Spin Ready
+                </span>
+              )}
+              {visitRate.isQuietTime && (
+                <span
+                  style={{
+                    background: '#fbbf24',
+                    color: '#090d16',
+                    fontSize: '0.62rem',
+                    fontWeight: 900,
+                    padding: '2px 8px',
+                    borderRadius: '999px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '3px',
+                  }}
+                >
+                  <Zap size={10} /> 2× LIVE
+                </span>
+              )}
+            </div>
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: '0.92rem', fontWeight: 800, color: '#ffffff', lineHeight: 1.25 }}>
-                {chosenGoal.reward.title}
+              <div style={{ fontSize: '0.94rem', fontWeight: 800, color: '#ffffff', lineHeight: 1.25 }}>
+                {chosenOffer.title}
               </div>
-              <div style={{ fontSize: '0.73rem', color: '#a7f3d0', fontWeight: 700, marginTop: '2px' }}>
-                {chosenGoal.canRedeemNow
-                  ? '✓ 0 visits remaining — Ready for 1-Tap Redemption!'
-                  : `🎯 Only ${chosenGoal.visitsStandard} standard visit${
-                      chosenGoal.visitsStandard === 1 ? '' : 's'
-                    } left (or ${chosenGoal.visitsQuietTime} in 2× Quiet-Time)`}
+              <div
+                style={{
+                  fontSize: '0.73rem',
+                  color: '#a7f3d0',
+                  fontWeight: 700,
+                  marginTop: '3px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span>{chosenOffer.dealBadge}</span>
+                <span style={{ opacity: 0.6 }}>&bull;</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                  <Clock size={11} /> {chosenOffer.timeWindow}
+                </span>
               </div>
             </div>
             <div
@@ -246,19 +278,8 @@ export function Dashboard() {
                 flexShrink: 0,
               }}
             >
-              <Trophy size={13} style={{ color: '#fbbf24' }} /> Journey <ChevronRight size={14} />
+              All Offers <ChevronRight size={14} />
             </div>
-          </div>
-
-          <div style={{ width: '100%', height: '6px', background: 'rgba(255,255,255,0.16)', borderRadius: '999px', overflow: 'hidden' }}>
-            <div
-              style={{
-                width: `${chosenGoal.progressPct}%`,
-                height: '100%',
-                background: 'linear-gradient(90deg, #34d399, #fbbf24)',
-                borderRadius: '999px',
-              }}
-            />
           </div>
         </Link>
       )}
@@ -433,12 +454,6 @@ export function Dashboard() {
           </div>
         );
       })()}
-
-      {/* Offer of the Day Section */}
-      <OfferOfTheDaySection />
-
-      {/* Exclusive Offers Slider */}
-      <OffersSlider />
 
       {/* Recent Activity Section */}
       <div style={{ padding: '12px 16px 0 16px' }}>

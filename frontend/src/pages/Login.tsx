@@ -30,6 +30,8 @@ import {
   isPasswordRecoveryPending,
   clearPasswordRecoveryPending,
   consumeEmailConfirmedCallback,
+  getRememberMePreference,
+  setRememberMePreference,
 } from '../supabase';
 import {
   supabaseSignIn,
@@ -39,10 +41,31 @@ import {
   supabaseUpdatePassword,
   supabaseResendVerificationEmail,
 } from '../supabaseService';
-import { registerPendingReferral } from '../loyaltyJourneyStore';
+import {
+  savePendingSignupReferralCode,
+  claimPendingReferralForSession,
+} from '../loyaltyJourneyStore';
 import { sendWelcomeMemberEmail } from '../emailService';
 
 const ONBOARDING_SEEN_KEY = 'playgolf.onboarding_seen_v1';
+const REMEMBERED_EMAIL_KEY = 'playgolf.remembered_email_v1';
+const REMEMBERED_STAFF_EMAIL_KEY = 'playgolf.remembered_staff_email_v1';
+
+function offerBrowserPasswordSave(email: string, password: string, name?: string): void {
+  try {
+    if (typeof window === 'undefined' || !('PasswordCredential' in window)) return;
+    if (!navigator.credentials?.store) return;
+    const CredentialCtor = (window as any).PasswordCredential;
+    const cred = new CredentialCtor({
+      id: email,
+      password,
+      name: name || email,
+    });
+    navigator.credentials.store(cred).catch(() => {});
+  } catch {
+    /* ignore unsupported browsers */
+  }
+}
 
 export function Login() {
   const initialParams =
@@ -79,9 +102,16 @@ export function Login() {
   });
 
   // Sign In fields
-  const [signInEmail, setSignInEmail] = useState('');
+  const [signInEmail, setSignInEmail] = useState(() => {
+    try {
+      return localStorage.getItem(REMEMBERED_EMAIL_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [signInPassword, setSignInPassword] = useState('');
   const [showSignInPassword, setShowSignInPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState<boolean>(() => getRememberMePreference());
 
   // Sign Up fields
   const [signUpName, setSignUpName] = useState('');
@@ -101,7 +131,13 @@ export function Login() {
   const [showRecoveryPassword, setShowRecoveryPassword] = useState(false);
 
   // Staff / Admin Email & Password fields
-  const [staffEmail, setStaffEmail] = useState('');
+  const [staffEmail, setStaffEmail] = useState(() => {
+    try {
+      return localStorage.getItem(REMEMBERED_STAFF_EMAIL_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [staffPassword, setStaffPassword] = useState('');
   const [showStaffPassword, setShowStaffPassword] = useState(false);
 
@@ -195,7 +231,18 @@ export function Login() {
 
     setLoading(true);
     try {
+      setRememberMePreference(rememberMe);
       const res = await supabaseSignIn(signInEmail, signInPassword);
+      try {
+        if (rememberMe) {
+          localStorage.setItem(REMEMBERED_EMAIL_KEY, signInEmail.trim());
+        } else {
+          localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+        }
+      } catch {
+        /* ignore storage errors */
+      }
+      offerBrowserPasswordSave(signInEmail.trim(), signInPassword, res.user.name);
       setPendingVerifyEmail('');
       const accessToken = res.session?.access_token || `sb_token_${res.user.id}`;
       await signIn(accessToken, res.user);
@@ -235,21 +282,31 @@ export function Login() {
 
     setLoading(true);
     try {
+      setRememberMePreference(true);
+      const cleanRefCode = signUpReferralCode.trim().toUpperCase();
       const res = await supabaseSignUp(
         signUpEmail,
         signUpPassword,
         signUpName,
         signUpPhone,
-        signUpMarketingOptIn
+        signUpMarketingOptIn,
+        cleanRefCode
       );
+      try {
+        localStorage.setItem(REMEMBERED_EMAIL_KEY, signUpEmail.trim());
+      } catch {
+        /* ignore storage errors */
+      }
 
-      if (signUpReferralCode.trim()) {
-        registerPendingReferral({
-          referrerCode: signUpReferralCode.trim().toUpperCase(),
-          friendName: res.profile.name,
-          friendEmail: res.profile.email,
-          friendMemberId: res.profile.member_id,
-        });
+      if (cleanRefCode) {
+        savePendingSignupReferralCode(cleanRefCode);
+        if (!res.requiresEmailConfirmation) {
+          claimPendingReferralForSession(res.authUser).catch(() => {});
+        }
+      }
+
+      if (!res.requiresEmailConfirmation) {
+        offerBrowserPasswordSave(signUpEmail.trim(), signUpPassword, res.profile.name);
       }
 
       if (res.requiresEmailConfirmation) {
@@ -363,11 +420,22 @@ export function Login() {
 
     setLoading(true);
     try {
+      setRememberMePreference(rememberMe);
       const res = await supabaseSignIn(staffEmail, staffPassword);
       if (!isAuthorizedAdminUser(res.user.email, res.user.role)) {
         await supabaseSignOut();
         throw new Error('Access denied: This terminal is restricted to authorized PlayGolf staff and administrators.');
       }
+      try {
+        if (rememberMe) {
+          localStorage.setItem(REMEMBERED_STAFF_EMAIL_KEY, staffEmail.trim());
+        } else {
+          localStorage.removeItem(REMEMBERED_STAFF_EMAIL_KEY);
+        }
+      } catch {
+        /* ignore storage errors */
+      }
+      offerBrowserPasswordSave(staffEmail.trim(), staffPassword, res.user.name);
       const accessToken = res.session?.access_token || '';
       if (!accessToken) {
         throw new Error('Authentication token could not be issued. Please try again.');
@@ -1348,25 +1416,27 @@ export function Login() {
 
         {/* 1. REAL SUPABASE SIGN IN FORM */}
         {tab === 'signin' && (
-          <form onSubmit={handleSupabaseSignIn}>
+          <form id="member-signin-form" method="post" autoComplete="on" onSubmit={handleSupabaseSignIn}>
             <div className="form-group">
-              <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <label htmlFor="signin-email" className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <Mail size={14} /> Email Address
               </label>
               <input
+                id="signin-email"
+                name="username"
                 type="email"
                 className="form-input"
                 placeholder="you@example.com"
                 value={signInEmail}
                 onChange={(e) => setSignInEmail(e.target.value)}
-                autoComplete="email"
+                autoComplete="username"
                 required
               />
             </div>
 
             <div className="form-group">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
-                <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: 0 }}>
+                <label htmlFor="signin-password" className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: 0 }}>
                   <Lock size={14} /> Password
                 </label>
                 <button
@@ -1392,6 +1462,8 @@ export function Login() {
               </div>
               <div style={{ position: 'relative' }}>
                 <input
+                  id="signin-password"
+                  name="password"
                   type={showSignInPassword ? 'text' : 'password'}
                   className="form-input"
                   placeholder="••••••••"
@@ -1426,11 +1498,42 @@ export function Login() {
               </div>
             </div>
 
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '9px',
+                fontSize: '0.78rem',
+                color: 'var(--text-primary)',
+                lineHeight: 1.35,
+                marginTop: '4px',
+                marginBottom: '12px',
+                padding: '9px 11px',
+                borderRadius: '11px',
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-color)',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                style={{ marginTop: '2px', accentColor: 'var(--brand-green)', width: '16px', height: '16px', flexShrink: 0 }}
+              />
+              <span>
+                <strong style={{ display: 'block', fontSize: '0.78rem' }}>Keep me signed in (Remember me)</strong>
+                <span style={{ display: 'block', fontSize: '0.68rem', color: 'var(--slate-grey)', marginTop: '1px' }}>
+                  Stay logged in on this device &amp; allow browser password save
+                </span>
+              </span>
+            </label>
+
             <button
               type="submit"
               className="btn-primary"
               disabled={loading}
-              style={{ marginTop: '8px', height: '48px', fontSize: '0.95rem' }}
+              style={{ marginTop: '4px', height: '48px', fontSize: '0.95rem' }}
             >
               {loading ? 'Signing In...' : <>Sign In <LogIn size={18} /></>}
             </button>
@@ -1462,7 +1565,7 @@ export function Login() {
 
         {/* 2. FAST 3-FIELD SUPABASE SIGN UP FORM */}
         {tab === 'signup' && (
-          <form onSubmit={handleSupabaseSignUp}>
+          <form id="member-signup-form" method="post" autoComplete="on" onSubmit={handleSupabaseSignUp}>
             <div
               style={{
                 display: 'flex',
@@ -1507,12 +1610,13 @@ export function Login() {
                 <Mail size={14} /> Email Address
               </label>
               <input
+                name="username"
                 type="email"
                 className="form-input"
                 placeholder="you@example.com"
                 value={signUpEmail}
                 onChange={(e) => setSignUpEmail(e.target.value)}
-                autoComplete="email"
+                autoComplete="username"
                 required
               />
             </div>
@@ -1523,6 +1627,7 @@ export function Login() {
               </label>
               <div style={{ position: 'relative' }}>
                 <input
+                  name="new-password"
                   type={showSignUpPassword ? 'text' : 'password'}
                   className="form-input"
                   placeholder="Min 6 characters"
@@ -1864,7 +1969,7 @@ export function Login() {
 
         {/* 5. STAFF / ADMIN EMAIL & PASSWORD SIGN IN FORM */}
         {tab === 'admin' && (
-          <form onSubmit={handleStaffLogin}>
+          <form id="staff-signin-form" method="post" autoComplete="on" onSubmit={handleStaffLogin}>
             <div style={{ marginBottom: '12px' }}>
               <button
                 type="button"
@@ -1910,26 +2015,30 @@ export function Login() {
             </div>
 
             <div className="form-group">
-              <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <label htmlFor="staff-email" className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <Mail size={14} /> Staff / Admin Email
               </label>
               <input
+                id="staff-email"
+                name="username"
                 type="email"
                 className="form-input"
                 placeholder="Enter staff email"
                 value={staffEmail}
                 onChange={(e) => setStaffEmail(e.target.value)}
-                autoComplete="email"
+                autoComplete="username"
                 required
               />
             </div>
 
             <div className="form-group">
-              <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <label htmlFor="staff-password" className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <Lock size={14} /> Password
               </label>
               <div style={{ position: 'relative' }}>
                 <input
+                  id="staff-password"
+                  name="password"
                   type={showStaffPassword ? 'text' : 'password'}
                   className="form-input"
                   placeholder="Enter staff password"
@@ -1961,6 +2070,37 @@ export function Login() {
                 </button>
               </div>
             </div>
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '9px',
+                fontSize: '0.78rem',
+                color: 'var(--text-primary)',
+                lineHeight: 1.35,
+                marginTop: '4px',
+                marginBottom: '12px',
+                padding: '9px 11px',
+                borderRadius: '11px',
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-color)',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                style={{ marginTop: '2px', accentColor: 'var(--brand-green)', width: '16px', height: '16px', flexShrink: 0 }}
+              />
+              <span>
+                <strong style={{ display: 'block', fontSize: '0.78rem' }}>Keep me signed in (Remember me)</strong>
+                <span style={{ display: 'block', fontSize: '0.68rem', color: 'var(--slate-grey)', marginTop: '1px' }}>
+                  Stay logged in on this device &amp; allow browser password save
+                </span>
+              </span>
+            </label>
 
             <button
               type="submit"

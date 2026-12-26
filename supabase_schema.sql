@@ -1074,3 +1074,232 @@ CREATE POLICY "Anyone can insert client_error_logs" ON public.client_error_logs
 
 CREATE INDEX IF NOT EXISTS idx_client_error_logs_created ON public.client_error_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_client_error_logs_fingerprint ON public.client_error_logs(fingerprint, created_at DESC);
+
+-- 21. Daily Spin Wheel (1 Free Spin / Day UK Time + 7-Day Streak Bonus)
+CREATE TABLE IF NOT EXISTS public.daily_spins (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id TEXT NOT NULL,
+  spin_date DATE NOT NULL,
+  prize_key TEXT NOT NULL,
+  prize_label TEXT NOT NULL,
+  prize_type TEXT NOT NULL CHECK (prize_type IN ('points', 'voucher', 'discount')),
+  points_awarded INT NOT NULL DEFAULT 0,
+  streak_bonus_points INT NOT NULL DEFAULT 0,
+  voucher_code TEXT,
+  discount_code TEXT,
+  streak_count INT NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT daily_spins_user_day_unique UNIQUE (user_id, spin_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_spins_user_date
+  ON public.daily_spins (user_id, spin_date DESC);
+
+ALTER TABLE public.daily_spins ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Members read own daily spins" ON public.daily_spins;
+CREATE POLICY "Members read own daily spins" ON public.daily_spins
+  FOR SELECT USING ((SELECT auth.uid())::text = user_id OR public.is_admin());
+
+CREATE OR REPLACE FUNCTION public.rpc_claim_daily_spin()
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_user_id UUID;
+  v_profile RECORD;
+  v_today DATE;
+  v_existing RECORD;
+  v_prev_streak INT;
+  v_streak INT;
+  v_roll DOUBLE PRECISION;
+  v_prize_key TEXT;
+  v_prize_label TEXT;
+  v_prize_type TEXT;
+  v_points INT := 0;
+  v_voucher_code TEXT := NULL;
+  v_discount_code TEXT := NULL;
+  v_streak_bonus INT := 0;
+  v_total_pts INT := 0;
+  v_new_points INT;
+  v_new_ytd INT;
+  v_new_tier TEXT;
+  v_inserted RECORD;
+BEGIN
+  v_user_id := auth.uid();
+  IF v_user_id IS NULL THEN
+    RAISE EXCEPTION 'Authentication required to spin the Daily Wheel.';
+  END IF;
+
+  PERFORM set_config('app.trusted_rpc', 'true', true);
+
+  SELECT * INTO v_profile
+  FROM public.profiles
+  WHERE id::text = v_user_id::text
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Member profile not found.';
+  END IF;
+
+  IF COALESCE(v_profile.suspended, false) THEN
+    RAISE EXCEPTION 'Account is suspended. Please contact club reception.';
+  END IF;
+
+  v_today := (NOW() AT TIME ZONE 'Europe/London')::date;
+
+  SELECT * INTO v_existing
+  FROM public.daily_spins
+  WHERE user_id = v_user_id::text AND spin_date = v_today;
+
+  IF FOUND THEN
+    RETURN jsonb_build_object(
+      'already_spun', true,
+      'spin', to_jsonb(v_existing),
+      'new_points', COALESCE(v_profile.points, 0),
+      'tier', COALESCE(v_profile.tier, 'Silver')
+    );
+  END IF;
+
+  SELECT streak_count INTO v_prev_streak
+  FROM public.daily_spins
+  WHERE user_id = v_user_id::text AND spin_date = (v_today - 1);
+
+  IF v_prev_streak IS NOT NULL THEN
+    v_streak := v_prev_streak + 1;
+  ELSE
+    v_streak := 1;
+  END IF;
+
+  v_roll := random() * 100.0;
+  IF v_roll < 32.0 THEN
+    v_prize_key := 'pts_10';
+    v_prize_label := '+10 PTS';
+    v_prize_type := 'points';
+    v_points := 10;
+  ELSIF v_roll < 58.0 THEN
+    v_prize_key := 'pts_20';
+    v_prize_label := '+20 PTS';
+    v_prize_type := 'points';
+    v_points := 20;
+  ELSIF v_roll < 74.0 THEN
+    v_prize_key := 'pts_35';
+    v_prize_label := '+35 PTS';
+    v_prize_type := 'points';
+    v_points := 35;
+  ELSIF v_roll < 84.0 THEN
+    v_prize_key := 'disc_10_proshop';
+    v_prize_label := '10% Off Pro Shop';
+    v_prize_type := 'discount';
+    v_discount_code := 'SPIN10SHOP';
+  ELSIF v_roll < 92.0 THEN
+    v_prize_key := 'pts_50';
+    v_prize_label := '+50 PTS';
+    v_prize_type := 'points';
+    v_points := 50;
+  ELSIF v_roll < 96.0 THEN
+    v_prize_key := 'disc_10_range';
+    v_prize_label := '10% Off Range Bay';
+    v_prize_type := 'discount';
+    v_discount_code := 'SPIN10BAY';
+  ELSIF v_roll < 98.5 THEN
+    v_prize_key := 'balls_25';
+    v_prize_label := '25 Free Range Balls';
+    v_prize_type := 'voucher';
+    v_voucher_code := 'QR_REDEEM_' || UPPER(encode(gen_random_bytes(5), 'hex'));
+  ELSE
+    v_prize_key := 'pts_100_jackpot';
+    v_prize_label := 'JACKPOT +100 PTS';
+    v_prize_type := 'points';
+    v_points := 100;
+  END IF;
+
+  v_streak_bonus := CASE WHEN (v_streak % 7) = 0 THEN 50 ELSE 0 END;
+  v_total_pts := v_points + v_streak_bonus;
+
+  INSERT INTO public.daily_spins (
+    user_id,
+    spin_date,
+    prize_key,
+    prize_label,
+    prize_type,
+    points_awarded,
+    streak_bonus_points,
+    voucher_code,
+    discount_code,
+    streak_count,
+    created_at
+  ) VALUES (
+    v_user_id::text,
+    v_today,
+    v_prize_key,
+    v_prize_label,
+    v_prize_type,
+    v_points,
+    v_streak_bonus,
+    v_voucher_code,
+    v_discount_code,
+    v_streak,
+    NOW()
+  )
+  RETURNING * INTO v_inserted;
+
+  v_new_points := COALESCE(v_profile.points, 0);
+  v_new_ytd := COALESCE(v_profile.points_ytd, 0);
+  v_new_tier := COALESCE(v_profile.tier, 'Silver');
+
+  IF v_total_pts > 0 THEN
+    v_new_points := v_new_points + v_total_pts;
+    v_new_ytd := v_new_ytd + v_total_pts;
+    IF v_new_points >= 20000 THEN
+      v_new_tier := 'Platinum';
+    ELSIF v_new_points >= 10000 AND v_new_tier <> 'Platinum' THEN
+      v_new_tier := 'Gold';
+    END IF;
+
+    UPDATE public.profiles
+    SET
+      points = v_new_points,
+      points_ytd = v_new_ytd,
+      tier = v_new_tier
+    WHERE id::text = v_user_id::text;
+
+    INSERT INTO public.transactions (
+      user_id, type, title, points, created_at
+    ) VALUES (
+      v_user_id::text,
+      'earn',
+      'Daily Spin: ' || v_prize_label || CASE WHEN v_streak_bonus > 0 THEN ' (+50 7-Day Streak Bonus)' ELSE '' END,
+      v_total_pts,
+      NOW()
+    );
+  END IF;
+
+  IF v_prize_type = 'voucher' AND v_voucher_code IS NOT NULL THEN
+    INSERT INTO public.transactions (
+      user_id, type, title, points, reward_id, redemption_code, used, created_at
+    ) VALUES (
+      v_user_id::text,
+      'redeem',
+      'Daily Spin Win: 25 Free Range Balls',
+      0,
+      'spin_balls_25',
+      v_voucher_code,
+      false,
+      NOW()
+    );
+  END IF;
+
+  RETURN jsonb_build_object(
+    'already_spun', false,
+    'spin', to_jsonb(v_inserted),
+    'new_points', v_new_points,
+    'tier', v_new_tier
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.rpc_claim_daily_spin() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.rpc_claim_daily_spin() TO authenticated;

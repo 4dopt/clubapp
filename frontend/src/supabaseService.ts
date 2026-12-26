@@ -443,7 +443,8 @@ export async function supabaseSignUp(
   password: string,
   name: string,
   phone?: string,
-  marketingOptIn: boolean = false
+  marketingOptIn: boolean = false,
+  referralCode?: string
 ) {
   const emailSec = validateEmailSecurity(email);
   if (!emailSec.valid) {
@@ -454,6 +455,11 @@ export async function supabaseSignUp(
   if (!cleanName) {
     throw new Error('Please enter a valid full name.');
   }
+  const cleanReferralCode = (referralCode || '')
+    .replace(/[<>]/g, '')
+    .trim()
+    .toUpperCase()
+    .slice(0, 40);
 
   // Anti-Bot Sybil Rate Limit: Max 3 account registrations per 15 minutes per device
   const signupLimit = checkRateLimit('auth_signup', 3, 15 * 60 * 1000, 10 * 60 * 1000);
@@ -497,6 +503,7 @@ export async function supabaseSignUp(
             phone: phone?.trim() || '',
             member_id: memberId,
             marketing_opt_in: Boolean(marketingOptIn),
+            ...(cleanReferralCode ? { referred_by_code: cleanReferralCode } : {}),
           },
         },
       }),

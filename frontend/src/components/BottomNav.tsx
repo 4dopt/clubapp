@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Home, Gift, Calendar, User, QrCode, Users, Trophy, LogOut } from 'lucide-react';
+import { Home, Gift, Calendar, User, QrCode, Users, Tag, LogOut } from 'lucide-react';
 import { useAuth } from '../auth';
 
 export function BottomNav() {
@@ -72,9 +72,9 @@ export function BottomNav() {
         <span>Card</span>
       </NavLink>
 
-      <NavLink to="/journey" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
-        <Trophy size={20} />
-        <span>Journey</span>
+      <NavLink to="/offers" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+        <Tag size={20} />
+        <span>Offers</span>
       </NavLink>
 
       <NavLink to="/booking" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
