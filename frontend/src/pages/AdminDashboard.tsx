@@ -17,11 +17,24 @@ import {
   Sparkles,
   LogOut,
   Smartphone,
+  Plus,
+  PoundSterling,
 } from 'lucide-react';
 import { adminApi, AdminStats, getStoredRedemptions } from '../api';
 import { getStoredBookings, syncBookingsFromSupabase, BookingItem, updateBookingStatus } from '../bookingsStore';
 import { useAuth } from '../auth';
 import { sendPushNotification } from '../utils/pushNotifications';
+import {
+  DRIVER_DEPOSIT_GBP,
+  DRIVER_HIRE_FEE_GBP,
+  DriverHireLog,
+  DriverPaymentMethod,
+  getLondonDateStrForHire,
+  getStoredDriverHires,
+  logDriverHire,
+  markDriverHireReturned,
+  syncDriverHiresFromSupabase,
+} from '../driverHireStore';
 
 export function AdminDashboard() {
   const navigate = useNavigate();
@@ -38,6 +51,15 @@ export function AdminDashboard() {
   const [memberIdInput, setMemberIdInput] = useState('');
   const [checkinMessage, setCheckinMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  // Simple Driver Hire Logger state (£5 hire + £20 refundable deposit)
+  const [driverHires, setDriverHires] = useState<DriverHireLog[]>(() => getStoredDriverHires());
+  const [dhGuest, setDhGuest] = useState('');
+  const [dhBay, setDhBay] = useState('');
+  const [dhQty, setDhQty] = useState(1);
+  const [dhMethod, setDhMethod] = useState<DriverPaymentMethod>('card');
+  const [dhSaving, setDhSaving] = useState(false);
+  const [dhFeedback, setDhFeedback] = useState<string | null>(null);
 
   // Admin Push Broadcast Composer state
   const [pushAudience, setPushAudience] = useState<'ALL' | 'TIER_VIP' | 'SINGLE'>('ALL');
@@ -113,14 +135,52 @@ export function AdminDashboard() {
 
   useEffect(() => {
     loadDashboard();
+    syncDriverHiresFromSupabase()
+      .then((synced) => setDriverHires(synced))
+      .catch(() => {});
     const handleSync = () => setBookings(getStoredBookings());
+    const handleDriverSync = () => setDriverHires(getStoredDriverHires());
     window.addEventListener('playgolf-bookings-updated', handleSync);
+    window.addEventListener('playgolf-driver-hires-updated', handleDriverSync);
     window.addEventListener('storage', handleSync);
+    window.addEventListener('storage', handleDriverSync);
     return () => {
       window.removeEventListener('playgolf-bookings-updated', handleSync);
+      window.removeEventListener('playgolf-driver-hires-updated', handleDriverSync);
       window.removeEventListener('storage', handleSync);
+      window.removeEventListener('storage', handleDriverSync);
     };
   }, [token]);
+
+  const handleQuickLogDriverHire = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDhSaving(true);
+    setDhFeedback(null);
+    try {
+      const entry = await logDriverHire({
+        guestName: dhGuest,
+        bayNumber: dhBay,
+        quantity: dhQty,
+        paymentMethod: dhMethod,
+        staffName: user?.name || 'Reception Desk',
+      });
+      setDriverHires(getStoredDriverHires());
+      setDhGuest('');
+      setDhBay('');
+      setDhQty(1);
+      setDhFeedback(
+        `Logged ${entry.quantity} driver${entry.quantity > 1 ? 's' : ''} for ${entry.guest_name} (+£${entry.hire_fee_gbp} hire • £${entry.deposit_gbp} deposit held).`
+      );
+      setTimeout(() => setDhFeedback(null), 4000);
+    } finally {
+      setDhSaving(false);
+    }
+  };
+
+  const handleQuickReturnDriver = async (hireId: string) => {
+    await markDriverHireReturned(hireId, user?.name || 'Reception Desk');
+    setDriverHires(getStoredDriverHires());
+  };
 
   const handleQuickCheckIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -440,6 +500,274 @@ export function AdminDashboard() {
               </div>
             </div>
           </div>
+
+          {/* 1B. SIMPLE DRIVER HIRE QUICK LOGGER (RIGHT ABOVE DAILY RECEPTION TASKS) */}
+          {(() => {
+            const ukToday = getLondonDateStrForHire(new Date());
+            const todayDriverLogs = driverHires.filter((d) => d.date_str === ukToday);
+            const todayDriversCount = todayDriverLogs.reduce((s, d) => s + (d.quantity || 1), 0);
+            const todayDriverRevenue = todayDriverLogs.reduce((s, d) => s + (d.hire_fee_gbp || 0), 0);
+            const outNowLogs = driverHires.filter((d) => d.deposit_status === 'out');
+            const outNowCount = outNowLogs.reduce((s, d) => s + (d.quantity || 1), 0);
+
+            return (
+              <div
+                style={{
+                  background: '#ffffff',
+                  border: '1.5px solid #cbd5e1',
+                  borderRadius: '20px',
+                  padding: '18px 20px',
+                  boxShadow: 'var(--shadow-sm)',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '12px',
+                    flexWrap: 'wrap',
+                    marginBottom: '12px',
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <h2 style={{ fontSize: '1.1rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                        Driver Hire Log
+                      </h2>
+                      <span
+                        style={{
+                          background: '#f1f5f9',
+                          color: '#334155',
+                          border: '1px solid #cbd5e1',
+                          fontSize: '0.73rem',
+                          fontWeight: 800,
+                          padding: '3px 9px',
+                          borderRadius: '999px',
+                        }}
+                      >
+                        £{DRIVER_HIRE_FEE_GBP} Hire + £{DRIVER_DEPOSIT_GBP} Security Deposit
+                      </span>
+                    </div>
+                    <p style={{ fontSize: '0.83rem', color: '#64748b', marginTop: '3px' }}>
+                      Today: <strong style={{ color: '#0f172a' }}>{todayDriversCount} hired</strong> (&pound;{todayDriverRevenue} earned)
+                      {outNowCount > 0 ? (
+                        <span style={{ color: '#b45309', fontWeight: 700 }}>
+                          {' '}
+                          &bull; {outNowCount} currently out (&pound;{outNowCount * DRIVER_DEPOSIT_GBP} deposits held)
+                        </span>
+                      ) : null}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => navigate('/admin/driver-hires')}
+                    style={{
+                      background: '#f8fafc',
+                      border: '1.5px solid #cbd5e1',
+                      color: '#0f172a',
+                      padding: '9px 15px',
+                      borderRadius: '11px',
+                      fontSize: '0.82rem',
+                      fontWeight: 800,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span>View Logs</span>
+                    <ChevronRight size={16} />
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={handleQuickLogDriverHire}
+                  style={{
+                    display: 'flex',
+                    gap: '8px',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                  }}
+                >
+                  <input
+                    type="text"
+                    placeholder="Guest name or PG-ID (optional)"
+                    value={dhGuest}
+                    onChange={(e) => setDhGuest(e.target.value)}
+                    style={{
+                      flex: '1 1 170px',
+                      height: '44px',
+                      padding: '0 13px',
+                      borderRadius: '11px',
+                      border: '1.5px solid #cbd5e1',
+                      background: '#f8fafc',
+                      color: '#0f172a',
+                      fontSize: '0.88rem',
+                      fontWeight: 600,
+                    }}
+                  />
+
+                  <input
+                    type="text"
+                    placeholder="Bay # (optional)"
+                    value={dhBay}
+                    onChange={(e) => setDhBay(e.target.value)}
+                    style={{
+                      width: '130px',
+                      height: '44px',
+                      padding: '0 12px',
+                      borderRadius: '11px',
+                      border: '1.5px solid #cbd5e1',
+                      background: '#f8fafc',
+                      color: '#0f172a',
+                      fontSize: '0.88rem',
+                      fontWeight: 600,
+                    }}
+                  />
+
+                  <select
+                    value={dhQty}
+                    onChange={(e) => setDhQty(Number(e.target.value))}
+                    aria-label="Number of drivers hired"
+                    style={{
+                      height: '44px',
+                      padding: '0 11px',
+                      borderRadius: '11px',
+                      border: '1.5px solid #cbd5e1',
+                      background: '#f8fafc',
+                      color: '#0f172a',
+                      fontSize: '0.86rem',
+                      fontWeight: 800,
+                    }}
+                  >
+                    {[1, 2, 3, 4].map((n) => (
+                      <option key={n} value={n}>
+                        {n} {n === 1 ? 'Driver' : 'Drivers'} (£{n * DRIVER_HIRE_FEE_GBP})
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={dhMethod}
+                    onChange={(e) => setDhMethod(e.target.value as DriverPaymentMethod)}
+                    aria-label="Payment method"
+                    style={{
+                      height: '44px',
+                      padding: '0 11px',
+                      borderRadius: '11px',
+                      border: '1.5px solid #cbd5e1',
+                      background: '#f8fafc',
+                      color: '#0f172a',
+                      fontSize: '0.86rem',
+                      fontWeight: 800,
+                    }}
+                  >
+                    <option value="card">Card</option>
+                    <option value="cash">Cash</option>
+                  </select>
+
+                  <button
+                    type="submit"
+                    disabled={dhSaving}
+                    style={{
+                      height: '44px',
+                      padding: '0 18px',
+                      borderRadius: '11px',
+                      border: 'none',
+                      background: '#047857',
+                      color: '#ffffff',
+                      fontSize: '0.88rem',
+                      fontWeight: 800,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      cursor: 'pointer',
+                      boxShadow: '0 4px 12px rgba(4, 120, 87, 0.2)',
+                    }}
+                  >
+                    <Plus size={17} />
+                    <span>{dhSaving ? 'Saving...' : `Log Driver Hire (+£${dhQty * DRIVER_HIRE_FEE_GBP})`}</span>
+                  </button>
+                </form>
+
+                {dhFeedback && (
+                  <div
+                    style={{
+                      marginTop: '10px',
+                      padding: '10px 13px',
+                      borderRadius: '11px',
+                      background: '#ecfdf5',
+                      border: '1px solid #a7f3d0',
+                      color: '#065f46',
+                      fontSize: '0.84rem',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {dhFeedback}
+                  </div>
+                )}
+
+                {outNowLogs.length > 0 && (
+                  <div
+                    style={{
+                      marginTop: '12px',
+                      paddingTop: '11px',
+                      borderTop: '1px solid #e2e8f0',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '7px',
+                    }}
+                  >
+                    {outNowLogs.slice(0, 3).map((item) => (
+                      <div
+                        key={item.id}
+                        style={{
+                          background: '#fffbeb',
+                          border: '1px solid #fde68a',
+                          borderRadius: '10px',
+                          padding: '8px 12px',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '10px',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#0f172a' }}>
+                          {item.guest_name}
+                          {item.bay_number ? ` • ${item.bay_number}` : ''} —{' '}
+                          <span style={{ color: '#b45309' }}>
+                            {item.quantity}x out (£{item.deposit_gbp} deposit held • {item.time_str})
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickReturnDriver(item.id)}
+                          style={{
+                            background: '#ffffff',
+                            border: '1px solid #10b981',
+                            color: '#047857',
+                            padding: '5px 11px',
+                            borderRadius: '8px',
+                            fontSize: '0.76rem',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                          }}
+                        >
+                          <CheckCircle2 size={13} /> Returned (Refund £{item.deposit_gbp})
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* 2. THREE CLEAR DAILY RECEPTION CARDS */}
           <div>
@@ -938,6 +1266,14 @@ export function AdminDashboard() {
 
             <div className="admin-menu-grid">
               {[
+                {
+                  title: 'Driver Hire Logs & Earnings',
+                  desc: 'Track £5 driver rentals, £20 security deposits, daily driver counts, and total revenue.',
+                  path: '/admin/driver-hires',
+                  icon: <PoundSterling size={24} />,
+                  color: '#047857',
+                  bg: '#ecfdf5',
+                },
                 {
                   title: 'Member Card Scans & Visits',
                   desc: 'See how many members scanned today, past check-in history, and future scheduled visits.',

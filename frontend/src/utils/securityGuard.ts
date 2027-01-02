@@ -510,6 +510,7 @@ export async function syncSecurityAuditLogsFromSupabase(): Promise<SecurityAudit
     const { data, error } = await supabase
       .from('security_audit_logs')
       .select('*')
+      .not('event_type', 'like', 'DRIVER_HIRE_%')
       .order('created_at', { ascending: false })
       .limit(100);
     if (!error && Array.isArray(data)) {

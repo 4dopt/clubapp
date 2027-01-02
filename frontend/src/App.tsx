@@ -44,6 +44,9 @@ const AdminMembers = lazy(() => import('./pages/AdminMembers').then((m) => ({ de
 const AdminRewards = lazy(() => import('./pages/AdminRewards').then((m) => ({ default: m.AdminRewards })));
 const AdminBookings = lazy(() => import('./pages/AdminBookings').then((m) => ({ default: m.AdminBookings })));
 const AdminVisits = lazy(() => import('./pages/AdminVisits').then((m) => ({ default: m.AdminVisits })));
+const AdminDriverHires = lazy(() =>
+  import('./pages/AdminDriverHires').then((m) => ({ default: m.AdminDriverHires }))
+);
 
 function PageLoader() {
   return (
@@ -287,6 +290,14 @@ function AppRoutes() {
               element={
                 <ProtectedRoute roleRequired="admin">
                   <AdminVisits />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/driver-hires"
+              element={
+                <ProtectedRoute roleRequired="admin">
+                  <AdminDriverHires />
                 </ProtectedRoute>
               }
             />
