@@ -10,6 +10,7 @@ import {
   Gift,
   Users,
   Smartphone,
+  Activity,
 } from 'lucide-react';
 import { useAuth } from '../auth';
 import { resolveCardVisualTier } from './MembershipCard';
@@ -27,6 +28,7 @@ export function Header() {
     const adminNavLinks = [
       { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
       { to: '/admin/scan', label: 'Scan Pass', icon: QrCode },
+      { to: '/admin/visits', label: 'Scans & Visits', icon: Activity },
       { to: '/admin/bookings', label: 'Bookings', icon: Calendar },
       { to: '/admin/rewards', label: 'Vouchers & Perks', icon: Gift },
       { to: '/admin/members', label: 'Members', icon: Users },

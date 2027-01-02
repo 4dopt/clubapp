@@ -788,11 +788,26 @@ export function AdminDashboard() {
               boxShadow: 'var(--shadow-sm)',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '6px' }}>
               <h2 style={{ fontSize: '1.08rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>
                 Recent Desk Activity ({stats?.visits_today ?? 0} visits today)
               </h2>
-              <Clock size={16} style={{ color: '#64748b' }} />
+              <button
+                type="button"
+                onClick={() => navigate('/admin/visits')}
+                style={{
+                  background: '#ecfdf5',
+                  border: '1px solid #a7f3d0',
+                  color: '#047857',
+                  padding: '7px 13px',
+                  borderRadius: '10px',
+                  fontSize: '0.8rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                All Scans &amp; Visits &rarr;
+              </button>
             </div>
             <p style={{ fontSize: '0.84rem', color: '#64748b', marginBottom: '14px' }}>
               The latest member check-ins and voucher claims at reception.
@@ -923,6 +938,14 @@ export function AdminDashboard() {
 
             <div className="admin-menu-grid">
               {[
+                {
+                  title: 'Member Card Scans & Visits',
+                  desc: 'See how many members scanned today, past check-in history, and future scheduled visits.',
+                  path: '/admin/visits',
+                  icon: <UserCheck size={24} />,
+                  color: '#047857',
+                  bg: '#ecfdf5',
+                },
                 {
                   title: 'Daily Payments & Till Report',
                   desc: 'End-of-day takings, online vs desk payments, and CSV export.',

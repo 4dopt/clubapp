@@ -338,24 +338,24 @@ export function Offers() {
       id: 'spec_clubhouse',
       category: 'Food & Drink',
       tag: 'CLUBHOUSE & BLUE ZENZER',
-      badge: 'FROM 50 PTS',
-      title: 'Barista Coffee, Pastries & Wings',
+      badge: 'DRINKS & DINING',
+      title: 'Blue Zenzer Drinks, Pizza & Wings',
       description:
-        'Grab your Early Win barista coffee for just 50 PTS or enjoy member pairings across the Clubhouse Kitchen & Blue Zenzer.',
-      imageUrl: 'https://images.unsplash.com/photo-1509042239860-f550ce710b93?crop=entropy&cs=srgb&fm=jpg&q=80',
+        'Redeem your loyalty points for 10% off drinks or 1+1 beer pints, and enjoy stone-baked pizza & wings after your session.',
+      imageUrl: 'https://images.unsplash.com/photo-1513104890138-7c749659a591?crop=entropy&cs=srgb&fm=jpg&q=80',
       gradient: 'linear-gradient(135deg, #7c2d12 0%, #ea580c 100%)',
       icon: <Utensils size={16} color="#fed7aa" />,
-      actionLabel: 'Claim Food Perks',
+      actionLabel: 'View Drink Perks',
       actionTo: '/rewards',
     },
     {
       id: 'spec_putt_darts',
       category: 'Golf & Games',
       tag: 'SOCIAL & GROUP NIGHTS',
-      badge: '2-FOR-1 / 25% OFF',
-      title: 'Putt Crazy Minigolf & AR Darts',
+      badge: '2-FOR-1 MINIGOLF',
+      title: 'Putt Crazy 2-for-1 Socials',
       description:
-        'Bring mates or family for 18-hole adventure minigolf or high-tech interactive AR darts lanes — perfect for midweek socials.',
+        'Bring mates or family for 18-hole Putt Crazy adventure minigolf — perfect for midweek socials (Interactive AR Darts coming soon!).',
       imageUrl: 'https://images.unsplash.com/photo-1587174486073-ae5e5cff23aa?crop=entropy&cs=srgb&fm=jpg&q=80',
       gradient: 'linear-gradient(135deg, #4c1d95 0%, #7c3aed 100%)',
       icon: <Sparkles size={16} color="#ddd6fe" />,
@@ -424,7 +424,7 @@ export function Offers() {
       priceBadgeColor: '#090d16',
       title: 'Group Offers from £60',
       description:
-        'Groupon-style group packages for 4+ players across Range Bays, Putt Crazy & AR Darts with sharing platters and drinks.',
+        'Groupon-style group packages for 4+ players across TrackMan Range Bays, 9-Hole Golf & Putt Crazy Minigolf with sharing platters and drinks.',
       imageUrl: '/promos/promo_trackman.jpg',
       overlay:
         'linear-gradient(135deg, rgba(9,13,22,0.9) 0%, rgba(6,78,59,0.72) 55%, rgba(4,47,46,0.95) 100%)',
@@ -2011,7 +2011,7 @@ export function Offers() {
           <div>
             <div style={{ fontSize: '0.86rem', fontWeight: 800 }}>Spend Your Points</div>
             <div style={{ fontSize: '0.72rem', color: 'var(--slate-grey)', fontWeight: 600 }}>
-              Browse free range buckets, coffee &amp; Pro Shop vouchers
+              Browse free range buckets, 9-hole rounds &amp; drinks vouchers
             </div>
           </div>
         </div>

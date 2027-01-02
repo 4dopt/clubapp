@@ -124,9 +124,9 @@ export function HelpSupport() {
       id: 'faq_booking_how',
       category: 'booking',
       icon: <Calendar size={16} color="#0284c7" />,
-      question: 'How do I book Range Bays, 9-Hole Golf, Putt Crazy, or AR Darts?',
+      question: 'How do I book Range Bays, 9-Hole Golf, or Putt Crazy Minigolf?',
       answer:
-        'Open the Book tab to pick your activity, date, time slot, party size, optional equipment hire, and Clubhouse or Blue Zenzer food & drink pre-orders. You’ll receive an instant Booking Pass (PG-BK... QR code) and can choose Pay at Desk where available. Show the QR code at reception on arrival to check in, earn visit points, and trigger any pre-ordered items for the kitchen or desk.',
+        'Open the Book tab to pick your activity (Interactive AR Darts is currently under maintenance / coming soon), date, time slot, party size, optional equipment hire, and Clubhouse or Blue Zenzer food & drink pre-orders. You’ll receive an instant Booking Pass (PG-BK... QR code) and can choose Pay at Desk where available. Show the QR code at reception on arrival to check in, earn visit points, and trigger any pre-ordered items for the kitchen or desk.',
     },
     {
       id: 'faq_3',
@@ -156,9 +156,9 @@ export function HelpSupport() {
       id: 'faq_6',
       category: 'rewards',
       icon: <Ticket size={16} color="#ea580c" />,
-      question: 'How do I redeem my points for free range balls, coffee, or discounts?',
+      question: 'How do I redeem my points for free range balls, rounds, or drinks?',
       answer:
-        'Head to the Rewards tab at the bottom of the screen and tap "Redeem" on any unlocked perk—for example, the Early Win barista coffee or 30-ball warm-up basket (50 PTS), Clubhouse Coffee & Pastry (120 PTS), 100 Range Balls (150 PTS), plus Pro Shop (PLAYGOLF20) and Putt Crazy (PUTT2FOR1) discount codes. The app generates a single-use QR voucher that reception or Clubhouse bar staff scan in seconds.',
+        'Head to the Rewards tab at the bottom of the screen and tap "Redeem" on any unlocked perk—for example, Free Driver Hire, a Free Bucket of Balls, a 9-Hole Green Fee, 10% Off Drinks, or 1+1 Beer Pints. The app generates a single-use QR voucher that reception or Clubhouse bar staff scan in seconds.',
     },
     {
       id: 'faq_7',

@@ -37,6 +37,7 @@ interface ActivityOption {
   accentSoft: string;
   accentBorder: string;
   bgGradient: string;
+  comingSoon?: boolean;
 }
 
 export function Booking() {
@@ -97,14 +98,15 @@ export function Booking() {
       id: 'darts-interactive',
       route: '/booking/darts-interactive',
       name: 'Darts Interactive',
-      subtitle: 'Smart AR Digital Target Darts',
-      tag: 'AR Lanes',
-      priceTag: '£20 / Lane',
+      subtitle: 'Smart AR Digital Target Darts — Under Maintenance',
+      tag: 'Coming Soon',
+      priceTag: 'Coming Soon',
       icon: <CircleDot size={22} />,
-      accentColor: '#7c3aed',
-      accentSoft: '#f5f3ff',
-      accentBorder: '#ddd6fe',
-      bgGradient: 'linear-gradient(135deg, #ffffff 0%, #f5f3ff 100%)',
+      accentColor: '#64748b',
+      accentSoft: '#f1f5f9',
+      accentBorder: '#cbd5e1',
+      bgGradient: 'linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%)',
+      comingSoon: true,
     },
   ];
 
@@ -481,8 +483,19 @@ export function Booking() {
                     fontWeight: 800,
                   }}
                 >
-                  <span>Book {opt.tag}</span>
-                  <ChevronRight size={15} />
+                  {opt.comingSoon ? (
+                    <>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                        <Clock size={13} /> Coming Soon
+                      </span>
+                      <ChevronRight size={15} />
+                    </>
+                  ) : (
+                    <>
+                      <span>Book {opt.tag}</span>
+                      <ChevronRight size={15} />
+                    </>
+                  )}
                 </div>
               </div>
             ))}

@@ -107,7 +107,7 @@ export const SPIN_PRIZES: SpinPrizeDef[] = [
     weight: 8.0,
     fill: '#065f46',
     text: '#a7f3d0',
-    note: 'Enough for an Early Win barista coffee!',
+    note: 'Added straight to your loyalty balance!',
   },
   {
     key: 'disc_10_range',

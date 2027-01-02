@@ -43,6 +43,7 @@ const AdminScan = lazy(() => import('./pages/AdminScan').then((m) => ({ default:
 const AdminMembers = lazy(() => import('./pages/AdminMembers').then((m) => ({ default: m.AdminMembers })));
 const AdminRewards = lazy(() => import('./pages/AdminRewards').then((m) => ({ default: m.AdminRewards })));
 const AdminBookings = lazy(() => import('./pages/AdminBookings').then((m) => ({ default: m.AdminBookings })));
+const AdminVisits = lazy(() => import('./pages/AdminVisits').then((m) => ({ default: m.AdminVisits })));
 
 function PageLoader() {
   return (
@@ -278,6 +279,14 @@ function AppRoutes() {
               element={
                 <ProtectedRoute roleRequired="admin">
                   <AdminBookings />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/visits"
+              element={
+                <ProtectedRoute roleRequired="admin">
+                  <AdminVisits />
                 </ProtectedRoute>
               }
             />

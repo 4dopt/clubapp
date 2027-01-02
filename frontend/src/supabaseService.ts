@@ -161,8 +161,12 @@ export function setCachedUser(user: User | null): void {
     if (!user) {
       localStorage.removeItem(USER_CACHE_KEY);
     } else {
-      localStorage.setItem(USER_CACHE_KEY, JSON.stringify(user));
-      broadcastProfileUpdate(user);
+      const nextJson = JSON.stringify(user);
+      const prevJson = localStorage.getItem(USER_CACHE_KEY);
+      if (prevJson !== nextJson) {
+        localStorage.setItem(USER_CACHE_KEY, nextJson);
+        broadcastProfileUpdate(user);
+      }
     }
   } catch {
     /* ignore storage errors */
@@ -1264,10 +1268,10 @@ export async function redeemRewardInSupabase(rewardId: string): Promise<{
 
 export async function fetchAllMembersFromSupabase(searchQuery?: string): Promise<User[] | null> {
   try {
-    // Egress Cost Protection: bound query to 500 rows max instead of unbounded table dump
+    // Egress Cost Protection: bound query to 2000 rows max instead of unbounded table dump
     const [{ data: profilesData }, { data: usersData }] = await Promise.all([
-      supabase.from('profiles').select('*').order('created_at', { ascending: false }).limit(500),
-      supabase.from('users').select('*').limit(500),
+      supabase.from('profiles').select('*').order('created_at', { ascending: false }).limit(2000),
+      supabase.from('users').select('*').limit(2000),
     ]);
 
     const map = new Map<string, User>();
@@ -1353,7 +1357,7 @@ export async function fetchAdminStatsFromSupabase(): Promise<AdminStats | null> 
   try {
     const [members, { data: txns }, bookings] = await Promise.all([
       fetchAllMembersFromSupabase(),
-      supabase.from('transactions').select('*').order('created_at', { ascending: false }).limit(200),
+      supabase.from('transactions').select('*').order('created_at', { ascending: false }).limit(2000),
       fetchBookingsFromSupabase(),
     ]);
 
@@ -1392,6 +1396,13 @@ export async function fetchAdminStatsFromSupabase(): Promise<AdminStats | null> 
       });
     };
 
+    const isRealVisitTxn = (t: any): boolean => {
+      if (!t || t.type !== 'earn') return false;
+      const title = String(t.title || '');
+      if (/^Welcome Bonus|Referral Bonus|Tier Upgrade|Daily Spin/i.test(title)) return false;
+      return /Visit Check-in|Reception check-in|Card Scan|Check-In/i.test(title);
+    };
+
     for (const t of txnList) {
       const pts = Math.abs(Number(t.points) || 0);
       const createdIso = String(t.created_at || '');
@@ -1407,9 +1418,9 @@ export async function fetchAdminStatsFromSupabase(): Promise<AdminStats | null> 
         if (isLast7Days) weekEarnTotal += pts;
         if (isToday) {
           pointsIssuedToday += pts;
-          visitsToday++;
+          if (isRealVisitTxn(t)) visitsToday++;
         }
-        bumpVisit(t.user_id, datePart);
+        if (isRealVisitTxn(t)) bumpVisit(t.user_id, datePart);
       }
     }
 
@@ -1435,7 +1446,7 @@ export async function fetchAdminStatsFromSupabase(): Promise<AdminStats | null> 
       const dayBookings = bookingList.filter((b) => b.date === dStr && b.status !== 'cancelled');
 
       const dayVisits =
-        dayTxns.filter((t: any) => t.type !== 'redeem').length +
+        dayTxns.filter((t: any) => isRealVisitTxn(t)).length +
         dayBookings.filter((b) => b.status === 'completed').length;
       const dayEarned = dayTxns
         .filter((t: any) => t.type !== 'redeem')

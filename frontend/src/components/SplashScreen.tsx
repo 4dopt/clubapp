@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 interface Props {
   onFinish?: () => void;
@@ -8,19 +8,24 @@ interface Props {
 export function SplashScreen({ onFinish, minimumDurationMs = 1200 }: Props) {
   const [fading, setFading] = useState(false);
   const [hidden, setHidden] = useState(false);
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
 
   useEffect(() => {
+    let hideTimer: ReturnType<typeof setTimeout> | null = null;
     const timer = setTimeout(() => {
       setFading(true);
-      const hideTimer = setTimeout(() => {
+      hideTimer = setTimeout(() => {
         setHidden(true);
-        if (onFinish) onFinish();
+        if (onFinishRef.current) onFinishRef.current();
       }, 400); // match transition duration
-      return () => clearTimeout(hideTimer);
     }, minimumDurationMs);
 
-    return () => clearTimeout(timer);
-  }, [minimumDurationMs, onFinish]);
+    return () => {
+      clearTimeout(timer);
+      if (hideTimer) clearTimeout(hideTimer);
+    };
+  }, [minimumDurationMs]);
 
   if (hidden) return null;
 

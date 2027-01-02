@@ -56,7 +56,7 @@ export function BookingEvents() {
       priceGuide: 'Custom packages from £35 / person',
       features: [
         'Private TrackMan 4 bays with interactive games & radar metrics',
-        'Interactive AR Smart Darts social tournament lanes',
+        'Interactive AR Smart Darts social tournament lanes (Coming Soon)',
         'Full AV-equipped Fairway Conference Room for presentations',
         'Blue Zenzer Italian / Indian hot buffet & bar packages',
       ],
